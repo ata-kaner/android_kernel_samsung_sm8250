@@ -133,6 +133,23 @@ void cam_sbi_hw_configure_init(
 		uint32_t reg_val  = *((uint32_t *)(arg_ptr + sizeof(uint32_t)));
 		arg_ptr += (2 * sizeof(uint32_t));
 
+		/*
+		 * For 4032x3024 (4:3), com.qti.node.sbi.so hardcodes 30 FPS
+		 * Task2 output pacing (0x598: vcnt=11, vdly=8 -> 0x080b)
+		 * without checking recording-fps. At 60 FPS (clock_rate >=
+		 * 450 MHz -> 475 MHz SVS, 2 pix/clk = 950 Mpix/s), that
+		 * stretches each 4032x3024 frame to ~22.17 ms (> 16.67 ms),
+		 * causing TASK2_FRAME_DROP on every 2nd frame. Use vcnt=6,
+		 * vdly=1 (0x0106 -> ~14.97 ms) to fit the 60 FPS frame budget.
+		 */
+		if (reg_addr == 0x598 && reg_val == 0x080b &&
+		    core->clock_rate >= 450000000ULL) {
+			CAM_INFO(CAM_SBI,
+				"Override Task2 pacing 0x598: 0x%x -> 0x0106 (clk=%llu)",
+				reg_val, core->clock_rate);
+			reg_val = 0x0106;
+		}
+
 		SBI_REG_WRITE(reg_addr, reg_val);
 	}
 
