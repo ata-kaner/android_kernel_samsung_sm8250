@@ -13,8 +13,8 @@
 #include "kona-sec-f2q-r04.dtsi"
 #include "kona-sec-f2q-pinctrl-r05.dtsi"
 #include "kona-sec-f2q-pm-r05.dtsi"
-#include "../drivers/bluetooth_f2q_r05.dtsi"
-#include "../drivers/camera_sensor_f2q_r05.dtsi"
+#include "drivers/bluetooth_f2q_r05.dtsi"
+#include "drivers/camera_sensor_f2q_r05.dtsi"
 
 &soc {
 

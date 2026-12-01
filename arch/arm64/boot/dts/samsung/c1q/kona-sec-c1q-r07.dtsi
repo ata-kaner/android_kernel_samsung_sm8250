@@ -11,7 +11,7 @@
  */
 
 #include "kona-sec-c1q-r06.dtsi"
-#include "../drivers/input_c1q_r07.dtsi"
+#include "drivers/input_c1q_r07.dtsi"
 
 /*
  * CAUTION:

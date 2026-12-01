@@ -12,8 +12,8 @@
 
 #include "kona-sec-c1q-r07.dtsi"
 #include "kona-sec-c1q-pinctrl-r08.dtsi"
-#include "../drivers/input_c1q_r08.dtsi"
-#include "../drivers/fingerprint-sensor_c1q_r08.dtsi"
+#include "drivers/input_c1q_r08.dtsi"
+#include "drivers/fingerprint-sensor_c1q_r08.dtsi"
 
 &soc {
 

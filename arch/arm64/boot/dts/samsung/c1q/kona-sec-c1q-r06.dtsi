@@ -13,9 +13,9 @@
 #include "kona-sec-c1q-r05.dtsi"
 #include "kona-sec-c1q-pinctrl-r06.dtsi"
 #include "kona-sec-c1q-pm-r06.dtsi"
-#include "../drivers/eif_c1q_r06.dtsi"
-#include "../drivers/kona-sec-sensor-vdd-lpm.dtsi"
-#include "../drivers/kona-sec-c1q-display-r01.dtsi"
+#include "drivers/eif_c1q_r06.dtsi"
+#include "../common/drivers/kona-sec-sensor-vdd-lpm.dtsi"
+#include "drivers/kona-sec-c1q-display-r01.dtsi"
 
 &soc {
 

@@ -9,10 +9,10 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
-#include "../drivers/audio_r8_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-r8-tsp-pinctrl.dtsi"
-#include "../drivers/connector_detection_r8_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-r8q-camera-sensor-pinctrl-r00.dtsi"
+#include "drivers/audio_r8_pinctrl_common.dtsi"
+#include "drivers/kona-sec-r8-tsp-pinctrl.dtsi"
+#include "drivers/connector_detection_r8_pinctrl_common.dtsi"
+#include "drivers/kona-sec-r8q-camera-sensor-pinctrl-r00.dtsi"
 
 &tlmm {
 	pinctrl-names = "default";

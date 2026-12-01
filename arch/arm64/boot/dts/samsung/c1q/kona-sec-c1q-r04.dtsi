@@ -12,7 +12,7 @@
 
 #include "kona-sec-c1q-r03.dtsi"
 #include "kona-sec-c1q-pinctrl-r04.dtsi"
-#include "../drivers/input_c1q_r04.dtsi"
+#include "drivers/input_c1q_r04.dtsi"
 
 &soc {
 	battery {

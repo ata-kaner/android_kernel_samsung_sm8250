@@ -12,7 +12,7 @@
 
 #include "kona-sec-y2q-r08.dtsi"
 #include "kona-sec-y2q-pinctrl-r09.dtsi"
-#include "kona-sec-picassoq-pm-r09.dtsi"
+#include "../common/picasso/kona-sec-picassoq-pm-r09.dtsi"
 
 &soc {
 

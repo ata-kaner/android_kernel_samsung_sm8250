@@ -11,19 +11,19 @@
  */
 
 #include "kona-sec-gts7lwifi-pinctrl-r02.dtsi"
-#include "../drivers/audio_gts7xl_common.dtsi"
-#include "kona-sec-gts7-pm-common.dtsi"
+#include "../common/gts7/audio_gts7xl_common.dtsi"
+#include "../common/gts7/kona-sec-gts7-pm-common.dtsi"
 #include "kona-sec-gts7lwifi-pm-r02.dtsi"
-#include "../drivers/gps_bcm47531.dtsi"
-#include "../drivers/displayport_gts7l_r01.dtsi"
-#include "../drivers/eif_gts7l_common.dtsi"
-#include "../drivers/kona-sec-gts7l-display-r00.dtsi"
-#include "../drivers/camera_sensor_gts7xl_r01.dtsi"
-#include "../drivers/bluetooth_gts7l_common.dtsi"
-#include "../drivers/input_gts7l_common.dtsi"
-#include "../drivers/battery-data-gts7l-common.dtsi"
-#include "../drivers/kona-sec-gts7l-grip-r00.dtsi"
-#include "../drivers/fingerprint-sensor_gts7l_r00.dtsi"
+#include "../common/gts7/gps_bcm47531.dtsi"
+#include "drivers/displayport_gts7l_r01.dtsi"
+#include "drivers/eif_gts7l_common.dtsi"
+#include "drivers/kona-sec-gts7l-display-r00.dtsi"
+#include "../common/gts7/camera_sensor_gts7xl_r01.dtsi"
+#include "drivers/bluetooth_gts7l_common.dtsi"
+#include "drivers/input_gts7l_common.dtsi"
+#include "drivers/battery-data-gts7l-common.dtsi"
+#include "drivers/kona-sec-gts7l-grip-r00.dtsi"
+#include "drivers/fingerprint-sensor_gts7l_r00.dtsi"
 
 /delete-node/ &vdd_spen_3p3;
 

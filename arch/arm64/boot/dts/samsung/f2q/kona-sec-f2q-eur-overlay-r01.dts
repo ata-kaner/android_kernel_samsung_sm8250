@@ -15,8 +15,8 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-f2q-r01.dtsi"
-#include "../drivers/battery-data-f2q-r00.dtsi"
-#include "../drivers/fingerprint-sensor_f2q-r01.dtsi"
+#include "drivers/battery-data-f2q-r00.dtsi"
+#include "drivers/fingerprint-sensor_f2q-r01.dtsi"
 
 /* FIXME:
  * This file(f2q r01) is not overrided from r00 dtsi file

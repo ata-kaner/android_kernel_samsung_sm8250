@@ -10,13 +10,13 @@
  * GNU General Public License for more details.
  */
 
-#include "../drivers/audio_canvas_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-canvas-tsp-pinctrl.dtsi"
-#include "../drivers/kona-sec-c2q-mfc-pinctrl.dtsi"
-#include "../drivers/kona-sec-c1q-camera-sensor-pinctrl-r02.dtsi"
-#include "../drivers/bluetooth_canvas_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-hubble-interposer.dtsi"
-#include "../drivers/connector_detection_c1_pinctrl_common.dtsi"
+#include "../common/canvas/audio_canvas_pinctrl_common.dtsi"
+#include "../common/canvas/kona-sec-canvas-tsp-pinctrl.dtsi"
+#include "../common/canvas/kona-sec-c2q-mfc-pinctrl.dtsi"
+#include "drivers/kona-sec-c1q-camera-sensor-pinctrl-r02.dtsi"
+#include "../common/canvas/bluetooth_canvas_pinctrl_common.dtsi"
+#include "../common/drivers/kona-sec-hubble-interposer.dtsi"
+#include "drivers/connector_detection_c1_pinctrl_common.dtsi"
 
 &tlmm {
 	bcmdhd_default: bcmdhd_default {

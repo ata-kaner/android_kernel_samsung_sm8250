@@ -11,7 +11,7 @@
  */
 
 #include <dt-bindings/regulator/qcom,rpmh-regulator-levels.h>
-#include "../y2q/kona-sec-picassoq-pm-common.dtsi"
+#include "../common/picasso/kona-sec-picassoq-pm-common.dtsi"
 
 &soc {
 	/* AP Thermistor table */

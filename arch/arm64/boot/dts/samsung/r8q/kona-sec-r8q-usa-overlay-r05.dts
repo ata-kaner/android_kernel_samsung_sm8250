@@ -15,7 +15,7 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-r8q-r05.dtsi"
-#include "../drivers/gripsensor_r8q_usa_r00.dtsi"
+#include "drivers/gripsensor_r8q_usa_r00.dtsi"
 
 / {
 	model = "Samsung R8Q PROJECT - SM-G781V_REV01_ENDC_CHINA (board-id,05)";

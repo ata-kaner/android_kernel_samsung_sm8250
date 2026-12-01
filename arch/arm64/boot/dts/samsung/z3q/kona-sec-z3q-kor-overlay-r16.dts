@@ -16,7 +16,7 @@
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-z3q-r16.dtsi"
 
-#include "../drivers/gripsensor_a96t365_kor.dtsi"
+#include "drivers/gripsensor_a96t365_kor.dtsi"
 
 / {
 	model = "Samsung Z3Q KOR PROJECT - PV3 Rev05 (board-id,16)";

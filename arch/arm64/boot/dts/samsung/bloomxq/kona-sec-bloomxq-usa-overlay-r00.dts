@@ -15,7 +15,7 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-bloomxq-r00.dtsi"
-#include "../drivers/fingerprint-sensor_bloomxq_r00.dtsi"
+#include "drivers/fingerprint-sensor_bloomxq_r00.dtsi"
 
 / {
 	model = "Samsung BLOOMXQ USA PROJECT - Rev0.0 for Bring-up (board-id,0)";

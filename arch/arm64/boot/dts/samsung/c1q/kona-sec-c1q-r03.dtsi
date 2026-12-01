@@ -12,7 +12,7 @@
 
 #include "kona-sec-c1q-r02.dtsi"
 #include "kona-sec-c1q-pinctrl-r03.dtsi"
-#include "../drivers/uwb_c2q_r01.dtsi"
+#include "../common/canvas/uwb_c2q_r01.dtsi"
 
 &soc {
 	bcmdhd_wlan {

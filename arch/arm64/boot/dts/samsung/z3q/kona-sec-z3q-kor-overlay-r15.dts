@@ -16,7 +16,7 @@
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-z3q-r15.dtsi"
 
-#include "../drivers/gripsensor_a96t365_kor.dtsi"
+#include "drivers/gripsensor_a96t365_kor.dtsi"
 
 /*
  * FIXME:

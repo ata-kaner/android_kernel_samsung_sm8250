@@ -12,10 +12,10 @@
 
 #include "kona-sec-f2q-r03.dtsi"
 #include "kona-sec-f2q-pinctrl-r04.dtsi"
-#include "../drivers/kona-sec-sensor-vdd-lpm.dtsi"
+#include "../common/drivers/kona-sec-sensor-vdd-lpm.dtsi"
 #include "kona-sec-f2q-pm-r04.dtsi"
-#include "../drivers/kona-sec-f2q-display-r04.dtsi"
-#include "../drivers/fingerprint-sensor_f2q-r04.dtsi"
+#include "drivers/kona-sec-f2q-display-r04.dtsi"
+#include "drivers/fingerprint-sensor_f2q-r04.dtsi"
 
 &soc {
 

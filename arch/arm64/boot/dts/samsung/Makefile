@@ -1,19 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 
-SAMSUMG_DTB := arch/$(SRCARCH)/boot/dts/samsung
 QCOM_DTB := ../vendor/qcom
-
-define __sec_dtbo_build
-dtbo-$(2) += $(1)
-$(1)-base := $(3)
-endef
-
-define sec_dtbo_build
-$(foreach dtbo, $(1), $(eval $(call __sec_dtbo_build, $(dtbo),$(2),$(3))))
-endef
-
-# KONA BASE DTB
-SEC_KONA_BASE_DTB := $(QCOM_DTB)/kona.dtb $(QCOM_DTB)/kona-v2.dtb $(QCOM_DTB)/kona-v2.1.dtb
+include $(srctree)/arch/$(SRCARCH)/boot/dts/samsung/Makefile.common
 
 ifeq ($(CONFIG_BUILD_ARM64_DT_OVERLAY),y)
 

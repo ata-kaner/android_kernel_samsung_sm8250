@@ -9,19 +9,19 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
-#include "../gts7l/kona-sec-gts7-pm-common.dtsi"
+#include "../common/gts7/kona-sec-gts7-pm-common.dtsi"
 #include "kona-sec-gts7xl-pm-r01.dtsi"
-#include "../drivers/audio_gts7xl_common.dtsi"
-#include "../drivers/input_gts7xl_common.dtsi"
-#include "../drivers/displayport_gts7xl_r01.dtsi"
-#include "../drivers/eif_gts7xl_common.dtsi"
-#include "../drivers/battery-data-gts7xl-common.dtsi"
-#include "../drivers/camera_sensor_gts7xl_r01.dtsi"
-#include "../drivers/fingerprint-sensor_gts7xl_r00.dtsi"
+#include "../common/gts7/audio_gts7xl_common.dtsi"
+#include "drivers/input_gts7xl_common.dtsi"
+#include "drivers/displayport_gts7xl_r01.dtsi"
+#include "drivers/eif_gts7xl_common.dtsi"
+#include "drivers/battery-data-gts7xl-common.dtsi"
+#include "../common/gts7/camera_sensor_gts7xl_r01.dtsi"
+#include "drivers/fingerprint-sensor_gts7xl_r00.dtsi"
 #include "kona-sec-gts7xl-pinctrl-r01.dtsi"
-#include "../drivers/bluetooth_gts7xl_common.dtsi"
-#include "../drivers/kona-sec-gts7xl-grip-r00.dtsi"
-#include "../drivers/kona-sec-gts7xl-display-r01.dtsi"
+#include "drivers/bluetooth_gts7xl_common.dtsi"
+#include "drivers/kona-sec-gts7xl-grip-r00.dtsi"
+#include "drivers/kona-sec-gts7xl-display-r01.dtsi"
 
 &soc {
 };

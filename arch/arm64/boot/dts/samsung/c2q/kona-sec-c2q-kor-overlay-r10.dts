@@ -15,8 +15,8 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-c2q-r10.dtsi"
-#include "../drivers/camera_sensor_c2q_r07.dtsi"
-#include "../drivers/kona-sec-c2q-camera-sensor-pinctrl-r07.dtsi"
+#include "drivers/camera_sensor_c2q_r07.dtsi"
+#include "drivers/kona-sec-c2q-camera-sensor-pinctrl-r07.dtsi"
 / {
 	model = "Samsung C2Q KOR PROJECT - SM-N986N_REV07C (board-id,10)";
 	compatible = "qcom,kona-mtp", "qcom,kona", "qcom,mtp";

@@ -12,7 +12,7 @@
 
 #include "kona-sec-y2q-r14.dtsi"
 #include "kona-sec-y2q-pinctrl-r15-jpn.dtsi"
-#include "../drivers/kona-sec-y2q-display-r02-jpn.dtsi"
+#include "drivers/kona-sec-y2q-display-r02-jpn.dtsi"
 
 &soc {
 

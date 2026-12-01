@@ -15,7 +15,7 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-r8q-r06.dtsi"
-#include "../drivers/gripsensor_r8q_usa_r00.dtsi"
+#include "drivers/gripsensor_r8q_usa_r00.dtsi"
 
 / {
 	model = "Samsung R8Q USA PROJECT - R8 PV2 (board-id,06)";

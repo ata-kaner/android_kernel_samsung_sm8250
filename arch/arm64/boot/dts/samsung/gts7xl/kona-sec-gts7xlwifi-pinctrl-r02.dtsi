@@ -9,10 +9,10 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
-#include "../drivers/audio_gts7xl_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-gts7xl-camera-sensor-pinctrl-r01.dtsi"
-#include "../drivers/kona-sec-gts7xl-input-pinctrl.dtsi"
-#include "../drivers/kona-sec-gts7xl-grip-pinctrl-r00.dtsi"
+#include "../common/gts7/audio_gts7xl_pinctrl_common.dtsi"
+#include "../common/gts7/kona-sec-gts7xl-camera-sensor-pinctrl-r01.dtsi"
+#include "drivers/kona-sec-gts7xl-input-pinctrl.dtsi"
+#include "drivers/kona-sec-gts7xl-grip-pinctrl-r00.dtsi"
 
 &tlmm {
 	cnss_pins {

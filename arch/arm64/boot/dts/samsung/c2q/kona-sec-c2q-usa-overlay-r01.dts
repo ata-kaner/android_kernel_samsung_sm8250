@@ -15,9 +15,9 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-c2q-r01.dtsi"
-#include "../drivers/camera_sensor_c2q_r01.dtsi"
-#include "../drivers/fingerprint-sensor_c2q_r01.dtsi"
-#include "../drivers/kona-sec-c2q-camera-sensor-pinctrl-r01.dtsi"
+#include "drivers/camera_sensor_c2q_r01.dtsi"
+#include "drivers/fingerprint-sensor_c2q_r01.dtsi"
+#include "drivers/kona-sec-c2q-camera-sensor-pinctrl-r01.dtsi"
 
 / {
 	model = "Samsung C2Q PROJECT - C2_REV0.0 (board-id,1)";

@@ -13,9 +13,9 @@
 #include "kona-sec-z3q-r09.dtsi"
 #include "kona-sec-z3q-pinctrl-r12.dtsi"
 
-#include "../drivers/kona-sec-z3q-display-r01.dtsi"
-#include "../drivers/kona-sec-z3q-mst-r12.dtsi"
-#include "../drivers/battery-rx-data-z3q-lsi.dtsi"
+#include "drivers/kona-sec-z3q-display-r01.dtsi"
+#include "drivers/kona-sec-z3q-mst-r12.dtsi"
+#include "drivers/battery-rx-data-z3q-lsi.dtsi"
 
 &soc {
 	i2c@22 {

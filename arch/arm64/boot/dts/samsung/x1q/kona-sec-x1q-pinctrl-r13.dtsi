@@ -10,7 +10,7 @@
  * GNU General Public License for more details.
  */
 
-#include "../drivers/kona-sec-x1q-display-r01.dtsi"
+#include "drivers/kona-sec-x1q-display-r01.dtsi"
 
 &tlmm {
 	detect_conn {

@@ -15,7 +15,7 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-f2q-r00.dtsi"
-#include "../drivers/battery-data-f2q-r00.dtsi"
+#include "drivers/battery-data-f2q-r00.dtsi"
 
 / {
 	model = "Samsung F2Q PROJECT - SM8250+SDX55M F2 Rev0.0 (board-id,0)";

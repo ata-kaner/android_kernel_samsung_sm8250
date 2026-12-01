@@ -10,13 +10,13 @@
  * GNU General Public License for more details.
  */
 
-#include "../drivers/audio_picasso_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-picasso-display-pinctrl.dtsi"
-#include "../drivers/kona-sec-picasso-mfc-pinctrl.dtsi"
-#include "../drivers/kona-sec-hubble-tsp-pinctrl.dtsi"
-#include "../drivers/bluetooth_picasso_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-z3q-camera-sensor-pinctrl-r07.dtsi"
-#include "../drivers/kona-sec-hubble-interposer.dtsi"
+#include "../common/picasso/audio_picasso_pinctrl_common.dtsi"
+#include "../common/picasso/kona-sec-picasso-display-pinctrl.dtsi"
+#include "../common/picasso/kona-sec-picasso-mfc-pinctrl.dtsi"
+#include "../common/picasso/kona-sec-hubble-tsp-pinctrl.dtsi"
+#include "../common/picasso/bluetooth_picasso_pinctrl_common.dtsi"
+#include "drivers/kona-sec-z3q-camera-sensor-pinctrl-r07.dtsi"
+#include "../common/drivers/kona-sec-hubble-interposer.dtsi"
 
 &tlmm {
 

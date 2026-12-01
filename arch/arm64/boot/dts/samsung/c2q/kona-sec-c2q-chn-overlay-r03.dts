@@ -15,8 +15,8 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-c2q-r03.dtsi"
-#include "../drivers/camera_sensor_c2q_r03.dtsi"
-#include "../drivers/kona-sec-c2q-camera-sensor-pinctrl-r01.dtsi"
+#include "drivers/camera_sensor_c2q_r03.dtsi"
+#include "drivers/kona-sec-c2q-camera-sensor-pinctrl-r01.dtsi"
 
 / {
 	model = "Samsung C2Q CHN PROJECT - C2 REV0.1 DV1 (board-id,3)";

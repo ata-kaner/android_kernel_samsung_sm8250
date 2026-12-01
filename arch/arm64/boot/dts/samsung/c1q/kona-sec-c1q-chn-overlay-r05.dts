@@ -15,7 +15,7 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-c1q-r05.dtsi"
-#include "../drivers/fingerprint-sensor_c1q_r04.dtsi"
+#include "drivers/fingerprint-sensor_c1q_r04.dtsi"
 
 / {
 	model = "Samsung C1Q CHN PROJECT - C1_REV0.2A (board-id,5)";

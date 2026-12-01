@@ -12,7 +12,7 @@
 
 #include "kona-sec-r8q-r00.dtsi"
 #include "kona-sec-r8q-pinctrl-r01.dtsi"
-#include "../drivers/kona-sec-r8q-display-r01.dtsi"
+#include "drivers/kona-sec-r8q-display-r01.dtsi"
 
 &soc {
 

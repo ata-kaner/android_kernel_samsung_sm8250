@@ -15,7 +15,7 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-gts7l-r03.dtsi"
-#include "../drivers/kona-sec-gts7l-usa-grip-r02.dtsi"
+#include "drivers/kona-sec-gts7l-usa-grip-r02.dtsi"
 
 / {
 	model = "Samsung GTS7L PROJECT - DV REV0.2 (board-id,3)";

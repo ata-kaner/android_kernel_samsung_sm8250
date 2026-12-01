@@ -12,8 +12,8 @@
 
 #include "kona-sec-bloomxq-r01.dtsi"
 #include "kona-sec-bloomxq-pinctrl-r02.dtsi"
-#include "../drivers/battery-data-bloomxq-r02.dtsi"
-#include "../drivers/kona-sec-sensor-vdd-lpm.dtsi"
+#include "drivers/battery-data-bloomxq-r02.dtsi"
+#include "../common/drivers/kona-sec-sensor-vdd-lpm.dtsi"
 
 &apps_rsc {
 /*

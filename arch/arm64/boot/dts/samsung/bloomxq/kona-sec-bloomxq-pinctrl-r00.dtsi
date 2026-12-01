@@ -9,11 +9,11 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
-#include "../drivers/audio_bloomx_pinctrl_common.dtsi"
-#include "../drivers/battery_pinctrl_bloomxq_common.dtsi"
-#include "../drivers/kona-sec-bloomxq-tsp-pinctrl.dtsi"
-#include "../drivers/kona-sec-bloomxq-camera-sensor-pinctrl-r00.dtsi"
-#include "../drivers/connector_detection_bloomxq_pinctrl_common.dtsi"
+#include "drivers/audio_bloomx_pinctrl_common.dtsi"
+#include "drivers/battery_pinctrl_bloomxq_common.dtsi"
+#include "drivers/kona-sec-bloomxq-tsp-pinctrl.dtsi"
+#include "drivers/kona-sec-bloomxq-camera-sensor-pinctrl-r00.dtsi"
+#include "drivers/connector_detection_bloomxq_pinctrl_common.dtsi"
 
 &tlmm {
 	cnss_pins {

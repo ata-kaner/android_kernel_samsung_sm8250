@@ -13,8 +13,8 @@
 #include "kona-sec-c2q-r06.dtsi"
 #include "kona-sec-c2q-pinctrl-r07.dtsi"
 #include "kona-sec-c2q-pm-r07.dtsi"
-#include "../drivers/kona-sec-sensor-vdd-lpm.dtsi"
-#include "../drivers/kona-sec-c2q-laf-sensor-r07.dtsi"
+#include "../common/drivers/kona-sec-sensor-vdd-lpm.dtsi"
+#include "drivers/kona-sec-c2q-laf-sensor-r07.dtsi"
 
 &soc {
 	qcom,ssc@5c00000 {

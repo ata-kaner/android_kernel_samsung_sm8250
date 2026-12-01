@@ -15,8 +15,8 @@
 
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-f2q-r03.dtsi"
-#include "../drivers/battery-data-f2q-common.dtsi"
-#include "../drivers/fingerprint-sensor_f2q-r01.dtsi"
+#include "drivers/battery-data-f2q-common.dtsi"
+#include "drivers/fingerprint-sensor_f2q-r01.dtsi"
 
 / {
 	model = "Samsung F2Q PROJECT - SM8250+SDX55M WIN2 Rev0.2 (board-id,3)";

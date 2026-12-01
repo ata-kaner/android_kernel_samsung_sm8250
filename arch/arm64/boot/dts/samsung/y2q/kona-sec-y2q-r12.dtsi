@@ -13,7 +13,7 @@
 #include "kona-sec-y2q-r11.dtsi"
 #include "kona-sec-y2q-pinctrl-r12.dtsi"
 
-#include "../drivers/kona-sec-y2q-display-r01.dtsi"
+#include "drivers/kona-sec-y2q-display-r01.dtsi"
 
 &soc {
 	i2c@22 {

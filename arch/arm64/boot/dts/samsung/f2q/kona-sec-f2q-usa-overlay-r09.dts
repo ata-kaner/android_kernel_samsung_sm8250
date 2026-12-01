@@ -16,7 +16,7 @@
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-f2q-r09.dtsi"
 #include "kona-sec-f2q-laa-usa.dtsi"
-#include "../drivers/battery-data-f2q-common.dtsi"
+#include "drivers/battery-data-f2q-common.dtsi"
 
 / {
 	model = "Samsung F2Q PROJECT - SM-F916U Rev0.6 (board-id,9)";

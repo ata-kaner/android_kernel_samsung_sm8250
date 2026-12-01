@@ -16,7 +16,7 @@
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-c1q-r07.dtsi"
 #include "../common/kona-sec-laa-usa.dtsi"
-#include "../drivers/fingerprint-sensor_c1q_r07.dtsi"
+#include "drivers/fingerprint-sensor_c1q_r07.dtsi"
 
 / {
 	model = "Samsung C1Q PROJECT - SM-N981U REV0.4 (board-id,7)";

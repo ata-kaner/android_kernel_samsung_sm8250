@@ -17,4 +17,4 @@
 
 };
 
-#include "../drivers/nfc_r8q_r09.dtsi"
+#include "drivers/nfc_r8q_r09.dtsi"

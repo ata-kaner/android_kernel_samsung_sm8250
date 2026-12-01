@@ -16,8 +16,8 @@
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-f2q-r02.dtsi"
 #include "kona-sec-f2q-laa-usa.dtsi"
-#include "../drivers/battery-data-f2q-r02.dtsi"
-#include "../drivers/fingerprint-sensor_f2q-r01.dtsi"
+#include "drivers/battery-data-f2q-r02.dtsi"
+#include "drivers/fingerprint-sensor_f2q-r01.dtsi"
 
 / {
 	model = "Samsung F2Q PROJECT - DV1 Rev01 (board-id,2)";

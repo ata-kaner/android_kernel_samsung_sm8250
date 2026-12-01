@@ -15,12 +15,12 @@
  * Do NOT inherit from previous revision of dtsi files
  * since it was only for used for bring-up
  */
-#include "../drivers/audio_qca_picasso_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-picasso-display-pinctrl.dtsi"
-#include "../drivers/kona-sec-picasso-mfc-pinctrl.dtsi"
-#include "../drivers/kona-sec-hubble-tsp-pinctrl.dtsi"
-#include "../drivers/bluetooth_picasso_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-y2q-camera-sensor-pinctrl-r02.dtsi"
+#include "drivers/audio_qca_picasso_pinctrl_common.dtsi"
+#include "../common/picasso/kona-sec-picasso-display-pinctrl.dtsi"
+#include "../common/picasso/kona-sec-picasso-mfc-pinctrl.dtsi"
+#include "../common/picasso/kona-sec-hubble-tsp-pinctrl.dtsi"
+#include "../common/picasso/bluetooth_picasso_pinctrl_common.dtsi"
+#include "drivers/kona-sec-y2q-camera-sensor-pinctrl-r02.dtsi"
 
 &tlmm {
 	cnss_pins {

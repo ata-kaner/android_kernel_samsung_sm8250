@@ -16,8 +16,8 @@
 #include "../common/kona-sec-common.dtsi"
 #include "kona-sec-c2q-r07.dtsi"
 #include "../common/kona-sec-laa-usa.dtsi"
-#include "../drivers/camera_sensor_c2q_r07.dtsi"
-#include "../drivers/kona-sec-c2q-camera-sensor-pinctrl-r07.dtsi"
+#include "drivers/camera_sensor_c2q_r07.dtsi"
+#include "drivers/kona-sec-c2q-camera-sensor-pinctrl-r07.dtsi"
 
 / {
 	model = "Samsung C2Q PROJECT - SM-N986U_REV05 (board-id,7)";

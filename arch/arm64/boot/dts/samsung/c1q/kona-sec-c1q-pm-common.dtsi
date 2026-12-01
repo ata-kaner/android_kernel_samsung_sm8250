@@ -10,8 +10,8 @@
  * GNU General Public License for more details.
  */
 
-#include "../c2q/kona-sec-c2q-pm-common.dtsi"
-#include "../c2q/kona-sec-c2q-pm-r01.dtsi"
+#include "../common/canvas/kona-sec-c2q-pm-common.dtsi"
+#include "../common/canvas/kona-sec-c2q-pm-r01.dtsi"
 
 &soc {
 	/* AP Thermistor table */

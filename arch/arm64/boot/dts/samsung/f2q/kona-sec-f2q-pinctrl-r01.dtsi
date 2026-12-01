@@ -10,12 +10,12 @@
  * GNU General Public License for more details.
  */
 
-#include "../drivers/audio_f2_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-f2q-tsp-pinctrl.dtsi"
-#include "../drivers/bluetooth_f2_pinctrl_common.dtsi"
-#include "../drivers/wifi_f2_pinctrl_common.dtsi"
-#include "../drivers/kona-sec-f2q-camera-sensor-pinctrl-r00.dtsi"
-#include "../drivers/battery_pinctrl_f2q_common.dtsi"
+#include "drivers/audio_f2_pinctrl_common.dtsi"
+#include "drivers/kona-sec-f2q-tsp-pinctrl.dtsi"
+#include "drivers/bluetooth_f2_pinctrl_common.dtsi"
+#include "drivers/wifi_f2_pinctrl_common.dtsi"
+#include "drivers/kona-sec-f2q-camera-sensor-pinctrl-r00.dtsi"
+#include "drivers/battery_pinctrl_f2q_common.dtsi"
 
 &tlmm {
 	s2dos05_i2c_sda_default: s2dos05_i2c_sda_default {

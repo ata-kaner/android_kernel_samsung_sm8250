@@ -12,7 +12,7 @@
 
 #include "kona-sec-c2q-r08.dtsi"
 #include "kona-sec-c2q-pinctrl-r09.dtsi"
-#include "../drivers/kona-sec-c2q-laf-sensor-r09.dtsi"
+#include "drivers/kona-sec-c2q-laf-sensor-r09.dtsi"
 
 &soc {
 

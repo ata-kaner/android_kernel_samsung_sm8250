@@ -18,8 +18,8 @@
 
 
 #include "kona-sec-bloomxq-r00.dtsi"
-#include "../drivers/fingerprint-sensor_bloomxq_r01.dtsi"
-#include "../drivers/battery-data-bloomxq-r01.dtsi"
+#include "drivers/fingerprint-sensor_bloomxq_r01.dtsi"
+#include "drivers/battery-data-bloomxq-r01.dtsi"
 
 &soc {
 

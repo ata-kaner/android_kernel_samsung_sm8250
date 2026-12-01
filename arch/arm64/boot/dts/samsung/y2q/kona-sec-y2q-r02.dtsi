@@ -16,20 +16,20 @@
  * since it is only used for bring-up
  */
 #include "kona-sec-y2q-pinctrl-r02.dtsi"
-#include "kona-sec-picassoq-pm-common.dtsi"
+#include "../common/picasso/kona-sec-picassoq-pm-common.dtsi"
 
-#include "../drivers/input_y2q_common.dtsi"
-#include "../drivers/eif_picasso_common.dtsi"
-#include "../drivers/eif_y2q_common.dtsi"
-#include "../drivers/battery-data-y2q-r02.dtsi"
-#include "../drivers/audio_qca_picasso_common.dtsi"
-#include "../drivers/kona-sec-y2q-display-r00.dtsi"
-#include "../drivers/displayport_y2q_r00.dtsi"
-#include "../drivers/nfc_y2q_r02.dtsi"
-#include "../drivers/camera_sensor_y2q_r02.dtsi"
-#include "../drivers/fingerprint-sensor_hubbley2_r00.dtsi"
-#include "../drivers/kona-sec-picassoq-common-mst-r02.dtsi"
-#include "../drivers/optics_y2q_r02.dtsi"
+#include "drivers/input_y2q_common.dtsi"
+#include "../common/drivers/eif_picasso_common.dtsi"
+#include "drivers/eif_y2q_common.dtsi"
+#include "drivers/battery-data-y2q-r02.dtsi"
+#include "drivers/audio_qca_picasso_common.dtsi"
+#include "drivers/kona-sec-y2q-display-r00.dtsi"
+#include "drivers/displayport_y2q_r00.dtsi"
+#include "drivers/nfc_y2q_r02.dtsi"
+#include "drivers/camera_sensor_y2q_r02.dtsi"
+#include "drivers/fingerprint-sensor_hubbley2_r00.dtsi"
+#include "drivers/kona-sec-picassoq-common-mst-r02.dtsi"
+#include "drivers/optics_y2q_r02.dtsi"
 
 &apps_rsc {
 	rpmh-regulator-ldoa10 {

@@ -18,7 +18,7 @@
 #include "kona-sec-x1q-r14.dtsi"
 #include "kona-sec-x1q-pm-jpn.dtsi"
 
-#include "../drivers/felica_x1q_r10.dtsi"
+#include "../common/picasso/felica_x1q_r10.dtsi"
 #include "../common/kona-sec-laa-chn-jpn.dtsi"
 
 / {

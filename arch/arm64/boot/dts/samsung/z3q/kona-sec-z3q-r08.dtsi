@@ -12,7 +12,7 @@
 
 #include "kona-sec-z3q-r07.dtsi"
 #include "kona-sec-z3q-pinctrl-r08.dtsi"
-#include "../y2q/kona-sec-picassoq-pm-r08.dtsi"
+#include "../common/picasso/kona-sec-picassoq-pm-r08.dtsi"
 
 &soc {
 	sound {

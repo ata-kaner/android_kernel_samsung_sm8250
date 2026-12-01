@@ -1,0 +1,20 @@
+<README>
+
+Driver dtsi naming convention:
+
+  <subsystem>_<model>[_<hw rev>].dtsi
+
+  Example:
+    audio_wcd934x.dtsi, fingerprint_qbt2000.dtsi, display_S6E3HA9-AMB644WF01-WQHD_r00.dtsi
+
+  NOTE:
+    Describe the hw revision in the file name only if the contents of the dtsi
+    file are specific to that hw revision.
+
+CAUTION
+=======
+  Please do NOT modify dtsi files in the qcom directory directly.
+  Modifying/deleting properties or nodes should be done with dtsi files in the
+  samsung directory. Deleting properties may not be available in dtbo-based dtsi
+  files; in that case, re-define the node in a samsung dtsi file with a
+  different name and use it instead.
