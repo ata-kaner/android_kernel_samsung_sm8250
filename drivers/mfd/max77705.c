@@ -80,6 +80,10 @@ static struct mfd_cell max77705_devs[] = {
 #if defined(CONFIG_MOTOR_DRV_MAX77705)
 	{ .name = "max77705-haptic", },
 #endif /* CONFIG_MAX77705_HAPTIC */
+#if IS_ENABLED(CONFIG_MAX77705_VIBRATOR)
+	{ .name = "max77705_vibrator",
+	  .of_compatible = "maxim,max77705_vibrator", },
+#endif /* CONFIG_MAX77705_VIBRATOR */
 #if defined(CONFIG_LEDS_MAX77705_RGB)
 	{ .name = "leds-max77705-rgb", },
 #endif /* CONFIG_LEDS_MAX77705_RGB */
