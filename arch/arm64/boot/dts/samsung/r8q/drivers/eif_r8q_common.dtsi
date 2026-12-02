@@ -99,31 +99,14 @@
 	};
 
 /* VIBRATOR */
-	samsung,vibrator {
-		compatible = "samsung_vib";
-		pinctrl-names = "tlmm_motor_active","tlmm_motor_suspend";
+	pwm_gpclk: samsung,pwm_gpclk {
+		#pwm-cells = <2>;
+		compatible = "samsung_pwm_gpclk";
+		pinctrl-names = "tlmm_motor_active", "tlmm_motor_suspend";
 		pinctrl-0 = <&motor_pwm_active>;
 		pinctrl-1 = <&motor_pwm_suspend>;
-		samsung,vib_pwm = <&tlmm 137 0>;
 		samsung,gp_clk = <0x00165000>;	// Address of GCC_GP2 clock
-		samsung,vdd-supply = <&pm8150a_l10>;
-		samsung,chip_model = <4>;	// using MD15 haptic driver
-
-		samsung,support_multi_freq = <1>;
-
-		samsung,freq_0 = <3 137>;	// m n
-		samsung,freq_low = <3 137>;
-		samsung,freq_mid = <3 137>;
-		samsung,freq_high = <3 137>;
-		samsung,freq_alert = <3 137>;
-
-		samsung,strength_od = <94>;
-		samsung,strength_default = <76>;
-		samsung,strength_high_temp = <28>;
-		samsung,high_temperature = <550>;
-		samsung,vib_type = "LINEAR_0832RC";	// MD15(PWM) + 0832 motor
-
-		status = "ok";
+		status = "okay";
 	};
 
 };
@@ -147,10 +130,25 @@
 		muic-universal,irq-gpio = <&pm8150l_gpios 11 0x01>;
 		muic-universal,chip_name = "maxim,max77705";
 		muic,undefined_range;
-		haptic,mode = <1>;
-		haptic,divisor = <128>;
 		max77705,detect-alalog-audio;
 		max77705,bc1p2_retry_count = <2>;
+
+		max77705_vibrator {
+			status = "okay";
+			compatible = "maxim,max77705_vibrator";
+			samsung,vdd-supply = <&pm8150a_l10>;
+			haptic,multi_frequency = <7>;
+			haptic,motor_type = "LINEAR_0832RC";
+			haptic,frequency = <2050 2050 2050 2050 2050 2050 2050>;
+			haptic,normal_ratio = <80>;
+			haptic,overdrive_ratio = <95>;
+			haptic,high_temp_ratio = <64>;
+			haptic,high_temp_ref = <55>;
+			pwms = <&pwm_gpclk 0 1000000>;
+			samsung,steps = <6>;
+			samsung,intensities = <0 3000 4000 6000 8000 10000>;
+			samsung,haptic_intensities = <0 5000 6250 7500 8750 10000>;
+		};
 	};
 };
 
