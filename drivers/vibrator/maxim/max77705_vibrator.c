@@ -42,6 +42,7 @@ struct max77705_vibrator_drvdata {
 	struct max77705_vibrator_pdata *pdata;
 	struct pwm_device *pwm;
 	struct regulator *regulator;
+	bool regulator_enabled;
 	int ratio;
 	int max_duty;
 	int period;
@@ -100,12 +101,65 @@ static void max77705_vibrator_init_reg(
 		pr_err("i2c DIVIDER_128 update error %d\n", ret);
 }
 
+static int max77705_vibrator_regulator_en(struct max77705_vibrator_drvdata *ddata,
+		bool en)
+{
+	int ret = 0;
+
+	if (!ddata->regulator)
+		return 0;
+
+	if (en) {
+		if (ddata->regulator_enabled)
+			return 0;
+
+		ret = regulator_set_load(ddata->regulator, 10000);
+		if (ret < 0) {
+			pr_err("regulator_set_load failed, rc=%d\n", ret);
+			return ret;
+		}
+		ret = regulator_enable(ddata->regulator);
+		if (ret) {
+			pr_err("enable ldo failed, rc=%d\n", ret);
+			regulator_set_load(ddata->regulator, 0);
+			return ret;
+		}
+		ddata->regulator_enabled = true;
+	} else {
+		if (!ddata->regulator_enabled)
+			return 0;
+
+		ret = regulator_set_load(ddata->regulator, 0);
+		if (ret < 0)
+			pr_err("regulator_set_load failed, rc=%d\n", ret);
+
+		ret = regulator_disable(ddata->regulator);
+		if (ret) {
+			pr_err("disable ldo failed, rc=%d\n", ret);
+			return ret;
+		}
+		ddata->regulator_enabled = false;
+	}
+
+	return 0;
+}
+
 static int max77705_vibrator_enable(struct device *dev, bool en)
 {
 	struct max77705_vibrator_drvdata *ddata = dev_get_drvdata(dev);
 	int ret = 0;
 
-	ret = max77705_vibrator_i2c_enable(ddata, en);
+	if (en) {
+		ret = max77705_vibrator_regulator_en(ddata, true);
+		if (ret)
+			return ret;
+		ret = max77705_vibrator_i2c_enable(ddata, true);
+		if (ret)
+			max77705_vibrator_regulator_en(ddata, false);
+	} else {
+		ret = max77705_vibrator_i2c_enable(ddata, false);
+		max77705_vibrator_regulator_en(ddata, false);
+	}
 
 	return ret;
 }
@@ -548,7 +602,12 @@ static struct max77705_vibrator_pdata *of_max77705_vibrator_dt(
 
 	pdata->pwm = devm_of_pwm_get(dev, np, NULL);
 	if (IS_ERR(pdata->pwm)) {
-		pr_err("%s: error to get pwms\n", __func__);
+		ret = PTR_ERR(pdata->pwm);
+		if (ret == -EPROBE_DEFER) {
+			devm_kfree(dev, pdata);
+			return ERR_PTR(ret);
+		}
+		pr_err("%s: error to get pwms (%d)\n", __func__, ret);
 		goto err_parsing_dt;
 	}
 
@@ -598,10 +657,13 @@ static int max77705_vibrator_probe(struct platform_device *pdev)
 		= dev_get_platdata(max77705->dev);
 	struct max77705_vibrator_pdata *pdata = max77705_pdata->vibrator_data;
 	struct max77705_vibrator_drvdata *ddata;
+	int ret;
 
 #if defined(CONFIG_OF)
 	if (pdata == NULL) {
 		pdata = of_max77705_vibrator_dt(&pdev->dev);
+		if (IS_ERR(pdata))
+			return PTR_ERR(pdata);
 		if (unlikely(!pdata)) {
 			pr_err("max77705-haptic : %s not found haptic dt!\n",
 					__func__);
@@ -620,6 +682,24 @@ static int max77705_vibrator_probe(struct platform_device *pdev)
 	if (unlikely(!ddata)) {
 		pr_err("%s: no ddata\n", __func__);
 		return -ENODEV;
+	}
+
+	ddata->regulator = devm_regulator_get_optional(&pdev->dev, "samsung,vdd");
+	if (IS_ERR(ddata->regulator)) {
+		ret = PTR_ERR(ddata->regulator);
+		if (ret == -EPROBE_DEFER)
+			return ret;
+		if (ret != -ENODEV)
+			pr_err("%s: failed to get samsung,vdd regulator (%d)\n",
+					__func__, ret);
+		ddata->regulator = NULL;
+	} else {
+		int voltage = pdata->freq_nums ? 3200000 : 2800000;
+
+		ret = regulator_set_voltage(ddata->regulator, voltage, voltage);
+		if (ret)
+			pr_err("%s: failed to set regulator voltage (%d)\n",
+					__func__, ret);
 	}
 
 	platform_set_drvdata(pdev, ddata);
@@ -660,6 +740,7 @@ static int max77705_vibrator_remove(struct platform_device *pdev)
 
 	sec_vibrator_unregister(&ddata->sec_vib_ddata);
 	max77705_vibrator_i2c_enable(ddata, false);
+	max77705_vibrator_regulator_en(ddata, false);
 	return 0;
 }
 
@@ -668,7 +749,7 @@ static int max77705_vibrator_suspend(struct platform_device *pdev,
 {
 	struct device *dev = &pdev->dev;
 
-	if (!IS_ERR(dev->pins->sleep_state)) {
+	if (dev->pins && !IS_ERR_OR_NULL(dev->pins->sleep_state)) {
 		pr_info("%s: set sleep pinctrl\n", __func__);
 		pinctrl_select_state(dev->pins->p, dev->pins->sleep_state);
 	}
@@ -683,7 +764,7 @@ static int max77705_vibrator_resume(struct platform_device *pdev)
 
 	struct device *dev = &pdev->dev;
 
-	if (!IS_ERR(dev->pins->default_state)) {
+	if (dev->pins && !IS_ERR_OR_NULL(dev->pins->default_state)) {
 		pr_info("%s: set default pinctrl\n", __func__);
 		pinctrl_select_state(dev->pins->p, dev->pins->default_state);
 	}
@@ -695,6 +776,11 @@ static int max77705_vibrator_resume(struct platform_device *pdev)
 
 static void max77705_vibrator_shutdown(struct platform_device *pdev)
 {
+	struct max77705_vibrator_drvdata *ddata
+		= platform_get_drvdata(pdev);
+
+	max77705_vibrator_i2c_enable(ddata, false);
+	max77705_vibrator_regulator_en(ddata, false);
 }
 
 static struct platform_driver max77705_vibrator_driver = {
