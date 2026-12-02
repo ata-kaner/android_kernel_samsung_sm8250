@@ -18,6 +18,8 @@
 #if IS_ENABLED(CONFIG_BATTERY_SAMSUNG)
 #if defined(CONFIG_BATTERY_GKI)
 #include <linux/battery/sec_battery_common.h>
+#elif defined(CONFIG_BATTERY_SAMSUNG_V2)
+#include "../../battery_v2/include/sec_charging_common.h"
 #else
 #include "../../battery/common/sec_charging_common.h"
 #endif
