@@ -15,7 +15,9 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include "adsp.h"
-#ifdef CONFIG_SLPI_MOTOR
+#if IS_ENABLED(CONFIG_SEC_VIB_NOTIFIER)
+#include <linux/vibrator/sec_vibrator_notifier.h>
+#elif defined(CONFIG_SLPI_MOTOR)
 #ifdef CONFIG_SUPPORT_MOTOR_NOTIFIER
 #include <linux/vib_notifier.h>
 #endif
@@ -38,10 +40,23 @@
 #define DURATION_SKIP	10
 #define MOTOR_OFF	0
 #define MOTOR_ON	1
+#define CALL_VIB_IDX	65534
 
 #define ACCEL_FACTORY_CAL_PATH "/efs/FactoryApp/accel_factory_cal"
 
-#ifdef CONFIG_SLPI_MOTOR
+#if IS_ENABLED(CONFIG_SEC_VIB_NOTIFIER)
+struct accel_motor_data {
+	struct notifier_block motor_nb;
+	struct hrtimer motor_stop_timer;
+	struct workqueue_struct *slpi_motor_wq;
+	struct work_struct work_slpi_motor;
+	atomic_t motor_state;
+	int idx;
+	int timeout;
+};
+
+struct accel_motor_data *pdata_motor;
+#elif defined(CONFIG_SLPI_MOTOR)
 struct accel_motor_data {
 #ifdef CONFIG_SUPPORT_MOTOR_NOTIFIER
 	struct notifier_block motor_nb;
@@ -461,7 +476,105 @@ static ssize_t accel_lowpassfilter_store(struct device *dev,
 	return size;
 }
 
-#ifdef CONFIG_SLPI_MOTOR
+#if IS_ENABLED(CONFIG_SEC_VIB_NOTIFIER)
+static uint64_t motor_stop_timeout(int timeout_ms)
+{
+	uint64_t timeout_ns = (uint64_t)timeout_ms * NSEC_PER_MSEC;
+
+	if (timeout_ns > MAX_MOTOR_STOP_TIMEOUT)
+		return timeout_ns;
+	else
+		return MAX_MOTOR_STOP_TIMEOUT;
+}
+
+int ssc_motor_notify(struct notifier_block *nb,
+	unsigned long enable, void *v)
+{
+	struct vib_notifier_context *vib = (struct vib_notifier_context *)v;
+	uint64_t timeout_ns = 0;
+
+	pr_info("[FACTORY] %s: %s, idx: %d timeout: %d\n",
+		__func__, enable ? "ON" : "OFF", vib->index, vib->timeout);
+
+	if (enable == 1) {
+		pdata_motor->idx = vib->index;
+		pdata_motor->timeout = vib->timeout;
+
+		if (pdata_motor->idx == 0)
+			timeout_ns = motor_stop_timeout(pdata_motor->timeout);
+		else
+			timeout_ns = MAX_MOTOR_STOP_TIMEOUT;
+
+		if (atomic_read(&pdata_motor->motor_state) == MOTOR_OFF) {
+			atomic_set(&pdata_motor->motor_state, MOTOR_ON);
+			queue_work(pdata_motor->slpi_motor_wq,
+				&pdata_motor->work_slpi_motor);
+		} else {
+			hrtimer_cancel(&pdata_motor->motor_stop_timer);
+			if (pdata_motor->idx == CALL_VIB_IDX) {
+				queue_work(pdata_motor->slpi_motor_wq,
+					&pdata_motor->work_slpi_motor);
+				return 0;
+			}
+			hrtimer_start(&pdata_motor->motor_stop_timer,
+				ns_to_ktime(timeout_ns),
+				HRTIMER_MODE_REL);
+		}
+	} else {
+		if (pdata_motor->idx == CALL_VIB_IDX) {
+			atomic_set(&pdata_motor->motor_state, MOTOR_OFF);
+			queue_work(pdata_motor->slpi_motor_wq,
+				&pdata_motor->work_slpi_motor);
+		} else {
+			pr_info("[FACTORY] %s: Not support OFF\n", __func__);
+		}
+	}
+
+	return 0;
+}
+
+static enum hrtimer_restart motor_stop_timer_func(struct hrtimer *timer)
+{
+	pr_info("[FACTORY] %s\n", __func__);
+	atomic_set(&pdata_motor->motor_state, MOTOR_OFF);
+	queue_work(pdata_motor->slpi_motor_wq, &pdata_motor->work_slpi_motor);
+
+	return HRTIMER_NORESTART;
+}
+
+void slpi_motor_work_func(struct work_struct *work)
+{
+	int32_t msg_buf = 0;
+	uint64_t timeout_ns = 0;
+
+	if (pdata_motor->idx == 0)
+		timeout_ns = motor_stop_timeout(pdata_motor->timeout);
+	else
+		timeout_ns = MAX_MOTOR_STOP_TIMEOUT;
+
+	if (atomic_read(&pdata_motor->motor_state) == MOTOR_ON) {
+		if (pdata_motor->idx != CALL_VIB_IDX)
+			hrtimer_start(&pdata_motor->motor_stop_timer,
+				ns_to_ktime(timeout_ns),
+				HRTIMER_MODE_REL);
+		msg_buf = 1;
+	} else if (atomic_read(&pdata_motor->motor_state) == MOTOR_OFF) {
+		if (pdata_motor->idx != CALL_VIB_IDX)
+			hrtimer_cancel(&pdata_motor->motor_stop_timer);
+		msg_buf = 0;
+	} else {
+		pr_info("[FACTORY] %s: invalid state %d\n",
+			__func__, (int)atomic_read(&pdata_motor->motor_state));
+	}
+
+	pr_info("[FACTORY] %s: msg_buf = %d, idx/timeout = %d/%d\n",
+		__func__, msg_buf, pdata_motor->idx,
+		(int)(timeout_ns / NSEC_PER_MSEC));
+
+	adsp_unicast(&msg_buf, sizeof(int32_t), MSG_ACCEL,
+		0, MSG_TYPE_SET_ACCEL_MOTOR);
+}
+#elif defined(CONFIG_SLPI_MOTOR)
 #ifdef CONFIG_SUPPORT_MOTOR_NOTIFIER
 int ssc_motor_notify(struct notifier_block *nb,
 	unsigned long enable, void *v)
@@ -661,7 +774,31 @@ void accel_factory_init_work(void)
 static int __init lsm6dso_accel_factory_init(void)
 {
 	adsp_factory_register(MSG_ACCEL, acc_attrs);
-#ifdef CONFIG_SLPI_MOTOR
+#if IS_ENABLED(CONFIG_SEC_VIB_NOTIFIER)
+	pdata_motor = kzalloc(sizeof(*pdata_motor), GFP_KERNEL);
+
+	if (pdata_motor == NULL)
+		return -ENOMEM;
+
+	pdata_motor->motor_nb.notifier_call = ssc_motor_notify;
+	pdata_motor->motor_nb.priority = 1;
+	sec_vib_notifier_register(&pdata_motor->motor_nb);
+
+	hrtimer_init(&pdata_motor->motor_stop_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	pdata_motor->motor_stop_timer.function = motor_stop_timer_func;
+	pdata_motor->slpi_motor_wq =
+		create_singlethread_workqueue("slpi_motor_wq");
+
+	if (pdata_motor->slpi_motor_wq == NULL) {
+		pr_err("[FACTORY]: %s - could not create motor wq\n", __func__);
+		kfree(pdata_motor);
+		return -ENOMEM;
+	}
+
+	INIT_WORK(&pdata_motor->work_slpi_motor, slpi_motor_work_func);
+
+	atomic_set(&pdata_motor->motor_state, MOTOR_OFF);
+#elif defined(CONFIG_SLPI_MOTOR)
 	pdata_motor = kzalloc(sizeof(*pdata_motor), GFP_KERNEL);
 
 	if (pdata_motor == NULL)
@@ -702,7 +839,17 @@ static int __init lsm6dso_accel_factory_init(void)
 static void __exit lsm6dso_accel_factory_exit(void)
 {
 	adsp_factory_unregister(MSG_ACCEL);
-#ifdef CONFIG_SLPI_MOTOR
+#if IS_ENABLED(CONFIG_SEC_VIB_NOTIFIER)
+	if (atomic_read(&pdata_motor->motor_state) == MOTOR_ON)
+		hrtimer_cancel(&pdata_motor->motor_stop_timer);
+
+	if (pdata_motor != NULL && pdata_motor->slpi_motor_wq != NULL) {
+		cancel_work_sync(&pdata_motor->work_slpi_motor);
+		destroy_workqueue(pdata_motor->slpi_motor_wq);
+		pdata_motor->slpi_motor_wq = NULL;
+		kfree(pdata_motor);
+	}
+#elif defined(CONFIG_SLPI_MOTOR)
 #ifdef CONFIG_SUPPORT_MOTOR_NOTIFIER
 	if (atomic_read(&pdata_motor->motor_state) == MOTOR_ON)
 		hrtimer_cancel(&pdata_motor->motor_stop_timer);
