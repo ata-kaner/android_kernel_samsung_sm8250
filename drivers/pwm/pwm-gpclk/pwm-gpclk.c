@@ -346,6 +346,7 @@ static int pwm_gpclk_probe(struct platform_device *pdev)
 	if (ret < 0) {
 		dev_err(chip->dev, "pwm_gpclk: Add pwmchip failed, ret=%d\n", ret);
 	}
+	gc->chip = chip;
 
 	virt_mmss_gp1_base = ioremap(g_pwm_gc->gp_clk, 0x28);
 	if (!virt_mmss_gp1_base)
@@ -403,7 +404,8 @@ static int pwm_gpclk_probe(struct platform_device *pdev)
 
 static int pwm_gpclk_remove(struct platform_device *pdev)
 {
-	struct pwm_chip *chip = dev_get_drvdata(&pdev->dev);
+	struct pwm_gc *gc = dev_get_drvdata(&pdev->dev);
+	struct pwm_chip *chip = gc->chip;
 	int ret = 0;
 
 	iounmap(virt_mmss_gp1_base);

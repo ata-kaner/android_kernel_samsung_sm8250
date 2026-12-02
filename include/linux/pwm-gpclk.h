@@ -3,6 +3,7 @@
 
 struct pwm_gc {
 	struct device *dev;
+	struct pwm_chip *chip;
 	u64 def_period;
 	u64 def_duty_cycle;
 	bool def_enabled;
