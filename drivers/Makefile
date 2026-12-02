@@ -217,6 +217,11 @@ obj-$(CONFIG_REDRIVER)	        += redriver/
 # Motor
 obj-y				+= motor/
 
+# PWM GPCLK & Vibrator
+obj-y				+= pwm/pwm-gpclk/
+obj-y				+= vibrator/common/
+obj-y				+= vibrator/maxim/
+
 # FIVE TEE driver
 obj-$(CONFIG_FIVE_TEE_DRIVER)	+= security/samsung/five_tee_driver/
 obj-$(CONFIG_ICD)		+= security/samsung/icdrv/

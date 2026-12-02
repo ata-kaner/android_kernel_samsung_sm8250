@@ -255,6 +255,12 @@ source "drivers/redriver/Kconfig"
 
 source "drivers/motor/Kconfig"
 
+source "drivers/pwm/pwm-gpclk/Kconfig"
+
+source "drivers/vibrator/common/Kconfig"
+
+source "drivers/vibrator/maxim/Kconfig"
+
 source "drivers/fingerprint/Kconfig"
 
 source "drivers/security/samsung/five_tee_driver/Kconfig"
