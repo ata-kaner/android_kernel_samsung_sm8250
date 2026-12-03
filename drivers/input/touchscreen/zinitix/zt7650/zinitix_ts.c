@@ -15,843 +15,9 @@
  *
  */
 
-
-#undef TSP_VERBOSE_DEBUG
-
-#include <linux/module.h>
-#include <linux/input.h>
-#include <linux/i2c.h>
-#include <linux/miscdevice.h>
-#include <linux/interrupt.h>
-#include <linux/timer.h>
-#include <linux/workqueue.h>
-#include <linux/slab.h>
-#include <linux/delay.h>
-#include <linux/gpio.h>
-#include <linux/uaccess.h>
-#include <linux/regulator/consumer.h>
-#include <linux/input/mt.h>
-#include <linux/input/sec_cmd.h>
-#include <linux/input/sec_tclm_v2.h>
-#include <linux/of_gpio.h>
-#include <linux/firmware.h>
-#include <linux/vmalloc.h>
-#ifdef CONFIG_BATTERY_SAMSUNG
-extern unsigned int lpcharge;
-#endif
-#ifdef CONFIG_VBUS_NOTIFIER
-#include <linux/muic/muic.h>
-#include <linux/muic/muic_notifier.h>
-#include <linux/vbus_notifier.h>
-#include <linux/power_supply.h>
-#endif
-
 #include "zinitix_ts.h"
 
-#if defined(CONFIG_INPUT_SEC_SECURE_TOUCH)
-#include <linux/completion.h>
-#include <linux/atomic.h>
-#include <linux/pm_runtime.h>
-#include <linux/clk.h>
-#endif
-
-#define CONFIG_INPUT_ENABLED
-
-#define MAX_FW_PATH 255
-
-#define SPU_FW_SIGNED
-#ifdef SPU_FW_SIGNED
-#include <linux/spu-verify.h>
-#endif
-
-#define TSP_PATH_EXTERNAL_FW		"/sdcard/Firmware/TSP/tsp.bin"
-#define TSP_PATH_EXTERNAL_FW_SIGNED	"/sdcard/Firmware/TSP/tsp_signed.bin"
-#define TSP_PATH_SPU_FW_SIGNED		"/spu/TSP/ffu_tsp.bin"
-
-#define TSP_TYPE_BUILTIN_FW			0
-#define TSP_TYPE_EXTERNAL_FW			1
-#define TSP_TYPE_EXTERNAL_FW_SIGNED		2
-#define TSP_TYPE_SPU_FW_SIGNED			3
-
-#ifdef CONFIG_TRUSTONIC_TRUSTED_UI
-#include <linux/t-base-tui.h>
-#endif
-
-#ifdef CONFIG_SAMSUNG_TUI
-#include "stui_inf.h"
-#endif
-
-#define ZINITIX_DEBUG					0
-#define PDIFF_DEBUG					1
-#if !defined(CONFIG_SAMSUNG_PRODUCT_SHIP)
-#define USE_MISC_DEVICE
-#endif
-
-/* added header file */
-
-#define TOUCH_POINT_MODE			0
-#define MAX_SUPPORTED_FINGER_NUM	10 /* max 10 */
-
-/* if you use isp mode, you must add i2c device :
-   name = "zinitix_isp" , addr 0x50*/
-
-/* resolution offset */
-#define ABS_PT_OFFSET			(-1)
-
-#define USE_CHECKSUM			1
-#define CHECK_HWID			0
-
-#define CHIP_OFF_DELAY			300 /*ms*/
-#define CHIP_ON_DELAY			100 /*ms*/
-#define FIRMWARE_ON_DELAY		150 /*ms*/
-
-#define DELAY_FOR_SIGNAL_DELAY		30 /*us*/
-#define DELAY_FOR_TRANSCATION		50
-#define DELAY_FOR_POST_TRANSCATION	10
-
-#define CMD_RESULT_WORD_LEN	10
-
-enum power_control {
-	POWER_OFF,
-	POWER_ON,
-	POWER_ON_SEQUENCE,
-};
-
-/* ESD Protection */
-/*second : if 0, no use. if you have to use, 3 is recommended*/
-#define ESD_TIMER_INTERVAL			2
-#define SCAN_RATE_HZ				1000
-#define CHECK_ESD_TIMER				5
-
-/*Test Mode (Monitoring Raw Data) */
-#define TSP_INIT_TEST_RATIO  100
-
-#define	SEC_MUTUAL_AMP_V_SEL	0x0232
-
-#define	SEC_DND_N_COUNT			11
-#define	SEC_DND_U_COUNT			16
-#define	SEC_DND_FREQUENCY		139
-
-#define	SEC_HFDND_N_COUNT		11
-#define	SEC_HFDND_U_COUNT		16
-#define	SEC_HFDND_FREQUENCY		104
-
-#define	SEC_SX_AMP_V_SEL		0x0434
-#define	SEC_SX_SUB_V_SEL		0x0055
-#define	SEC_SY_AMP_V_SEL		0x0232
-#define	SEC_SY_SUB_V_SEL		0x0022
-#define	SEC_SHORT_N_COUNT		2
-#define	SEC_SHORT_U_COUNT		1
-
-#define SEC_SY_SAT_FREQUENCY	200
-#define SEC_SY_SAT_N_COUNT		9
-#define SEC_SY_SAT_U_COUNT		9
-#define SEC_SY_SAT_RS0_TIME		0x00FF
-#define SEC_SY_SAT_RBG_SEL		0x0404
-#define SEC_SY_SAT_AMP_V_SEL	0x0434
-#define SEC_SY_SAT_SUB_V_SEL	0x0044
-
-#define SEC_SY_SAT2_FREQUENCY	200
-#define SEC_SY_SAT2_N_COUNT		9
-#define SEC_SY_SAT2_U_COUNT		3
-#define SEC_SY_SAT2_RS0_TIME	0x00FF
-#define SEC_SY_SAT2_RBG_SEL		0x0404
-#define SEC_SY_SAT2_AMP_V_SEL	0x0434
-#define SEC_SY_SAT2_SUB_V_SEL	0x0011
-
-#define MAX_RAW_DATA_SZ				792 /* 36x22 */  /* need to read from ic */
-#define MAX_TRAW_DATA_SZ	\
-	(MAX_RAW_DATA_SZ + 4 * MAX_SUPPORTED_FINGER_NUM + 2)
-
-#define RAWDATA_DELAY_FOR_HOST		20000
-
-struct raw_ioctl {
-	u32 sz;
-	u32 buf;
-};
-
-struct reg_ioctl {
-	u32 addr;
-	u32 val;
-};
-
-#define TOUCH_SEC_MODE				48
-#define TOUCH_REF_MODE				10
-#define TOUCH_NORMAL_MODE			5
-#define TOUCH_DELTA_MODE			3
-#define TOUCH_RAW_MODE				7
-#define TOUCH_REFERENCE_MODE			8
-#define TOUCH_DND_MODE				11
-#define TOUCH_HFDND_MODE			12
-#define TOUCH_TXSHORT_MODE			13
-#define TOUCH_RXSHORT_MODE			14
-#define TOUCH_CHANNEL_TEST_MODE			14
-#define TOUCH_JITTER_MODE			15
-#define TOUCH_SELF_DND_MODE			17
-#define TOUCH_SENTIVITY_MEASUREMENT_MODE	21
-#define TOUCH_CHARGE_PUMP_MODE			25
-#define TOUCH_REF_ABNORMAL_TEST_MODE		33
-#define DEF_RAW_SELF_SSR_DATA_MODE		39	/* SELF SATURATION RX */
-#define TOUCH_AGING_MODE		40
-#define TOUCH_AMP_CHECK_MODE	50
-
-#define TOUCH_SENTIVITY_MEASUREMENT_COUNT	9
-
-/*  Other Things */
-#define INIT_RETRY_CNT				3
-#define I2C_SUCCESS					0
-#define I2C_FAIL					1
-
-/*---------------------------------------------------------------------*/
-
-/* chip code */
-#define BT43X_CHIP_CODE		0xE200
-#define BT53X_CHIP_CODE		0xF400
-#define ZT7548_CHIP_CODE	0xE548
-#define ZT7538_CHIP_CODE	0xE538
-#define ZT7532_CHIP_CODE	0xE532
-#define ZT7554_CHIP_CODE	0xE700
-#define ZT7650_CHIP_CODE	0xE650
-#define ZT7650M_CHIP_CODE	0x650E
-
-/////////////////////////////////////////////////////
-//[Judge download type]
-/////////////////////////////////////////////////////
-#define NEED_FULL_DL			0
-#define NEED_PARTIAL_DL_CUSTOM		1
-#define NEED_PARTIAL_DL_REG		2
-
-/////////////////////////////////////////////////////
-//[VCMD]
-/////////////////////////////////////////////////////
-
-#define VCMD_UPGRADE_PART_ERASE_START			0x01DA
-
-#if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650) || defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650M)
-#define VCMD_UPGRADE_INIT_FLASH				0x20F0
-#define VCMD_UPGRADE_WRITE_FLASH			0x21F0
-#define VCMD_UPGRADE_READ_FLASH				0x22F0
-#define VCMD_UPGRADE_MODE				0x25F0
-#define VCMD_UPGRADE_WRITE_MODE				0x27F0
-#define VCMD_UPGRADE_MASS_ERASE				0x28F0
-#define VCMD_UPGRADE_START_PAGE				0x29F0
-#define VCMD_UPGRADE_BLOCK_ERASE			0x2AF0
-
-#define VCMD_NVM_PROG_START				0x11F0
-#define VCMD_NVM_INIT					0x12F0
-#define VCMD_NVM_WRITE_ENABLE				0x13F0
-#define VCMD_INTN_CLR					0x14F0
-#define VCMD_OSC_FREQ_SEL				0x1AF0
-
-#define VCMD_ID						0x17F0
-#define VCMD_ENABLE					0x10F0
-#define VCMD_NVM_ERASE					0x2AF0
-#define VCMD_NVM_WRITE					0x34F0
-#define VCMD_REG_READ					0x18F0
-#define VCMD_REG_WRITE					0x19F0
-#else
-#define VCMD_UPGRADE_INIT_FLASH				0x01D0
-#define VCMD_UPGRADE_WRITE_FLASH			0x01D1
-#define VCMD_UPGRADE_READ_FLASH				0x01D2
-#define VCMD_UPGRADE_MODE				0x01D5
-#define VCMD_UPGRADE_WRITE_MODE				0x01DE
-#define VCMD_UPGRADE_MASS_ERASE				0x01DF
-
-#define VCMD_NVM_PROG_START				0xC001
-#define VCMD_NVM_INIT					0xC002
-#define VCMD_NVM_WRITE_ENABLE				0xC003
-#define VCMD_INTN_CLR					0xC004
-#define VCMD_OSC_FREQ_SEL				0xC201
-
-#define VCMD_ID						0xCC00
-#define VCMD_ENABLE					0xC000
-#define VCMD_NVM_ERASE					0xC10D
-#define VCMD_NVM_WRITE					0xC10B
-
-#define VCMD_REG_READ					0xCC01
-#define VCMD_REG_WRITE					0xCC02
-#endif
-
-/* Register Map*/
-#define ZT_SWRESET_CMD					0x0000
-#define ZT_WAKEUP_CMD					0x0001
-#define ZT_IDLE_CMD					0x0004
-#define ZT_SLEEP_CMD					0x0005
-#define ZT_CLEAR_INT_STATUS_CMD				0x0003
-#define ZT_CALIBRATE_CMD				0x0006
-#define ZT_SAVE_STATUS_CMD				0x0007
-#define ZT_SAVE_CALIBRATION_CMD				0x0008
-#define ZT_RECALL_FACTORY_CMD				0x000f
-#define ZT_THRESHOLD					0x0020
-#define ZT_DEBUG_REG					0x0115
-#define ZT_TOUCH_MODE					0x0010
-#define ZT_CHIP_REVISION				0x0011
-#define ZT_FIRMWARE_VERSION				0x0012
-#define ZT_MINOR_FW_VERSION				0x0121
-#define ZT_VENDOR_ID					0x001C
-#define ZT_HW_ID					0x0014
-#define ZT_DATA_VERSION_REG				0x0013
-#define ZT_SUPPORTED_FINGER_NUM				0x0015
-#define ZT_EEPROM_INFO					0x0018
-#define ZT_INITIAL_TOUCH_MODE				0x0019
-#define ZT_TOTAL_NUMBER_OF_X				0x0061
-#define ZT_TOTAL_NUMBER_OF_Y				0x0060
-#define ZT_CONNECTION_CHECK_REG				0x0062
-#define ZT_POWER_STATE_FLAG				0x007E
-#define ZT_DELAY_RAW_FOR_HOST				0x007f
-#define ZT_BUTTON_SUPPORTED_NUM				0x00B0
-#define ZT_BUTTON_SENSITIVITY				0x00B2
-#define ZT_DUMMY_BUTTON_SENSITIVITY			0X00C8
-#define ZT_X_RESOLUTION					0x00C0
-#define ZT_Y_RESOLUTION					0x00C1
-#define ZT_CALL_AOT_REG				0x00D3
-#define ZT_STATUS_REG				0x0080
-#define ZT_POINT_STATUS_REG				0x0200
-#define ZT_POINT_STATUS_REG1				0x0201
-#define ZT_FOD_STATUS_REG				0x020A
-#define ZT_VI_STATUS_REG				0x020B
-
-#define ZT_OSC_TIMER_LSB			0x019F
-#define ZT_OSC_TIMER_MSB			0x01A0
-
-#define ZT_ICON_STATUS_REG				0x00AA
-#define ZT_JITTER_RESULT				0x01A3
-
-#define ZT_SET_AOD_X_REG				0x00AB
-#define ZT_SET_AOD_Y_REG				0x00AC
-#define ZT_SET_AOD_W_REG				0x00AD
-#define ZT_SET_AOD_H_REG				0x00AE
-#define ZT_LPM_MODE_REG					0x00AF
-
-#define ZT_GET_AOD_X_REG				0x0191
-#define ZT_GET_AOD_Y_REG				0x0192
-
-#define ZT_GET_FOD_WITH_FINGER_PACKET			0x019A
-#define ZT_SET_SIP_MODE					0x019D
-
-#define ZT_DND_SHIFT_VALUE				0x012B
-#define ZT_AFE_FREQUENCY					0x0100
-#define ZT_DND_N_COUNT					0x0122
-#define ZT_DND_U_COUNT					0x0135
-
-#define ZT_RAWDATA_REG					0x0200
-
-#define ZT_INT_ENABLE_FLAG				0x00f0
-#define ZT_PERIODICAL_INTERRUPT_INTERVAL	0x00f1
-#define ZT_BTN_WIDTH						0x0316
-#define ZT_REAL_WIDTH					0x03A6
-
-#define ZT_CHECKSUM_RESULT				0x012c
-
-
-#define ZINITIX_INTERNAL_FLAG_03		0x011f
-
-#define ZT_OPTIONAL_SETTING				0x0116
-
-#define ZT_SET_WIRELESSCHARGER_MODE		0x0199
-#define ZT_SET_NOTE_MODE			0x019B
-#define ZT_SET_GAME_MODE			0x019C
-
-#define ZT_SET_SCANRATE			0x01A0
-#define ZT_SET_SCANRATE_ENABLE			0x01A1
-#define ZT_VSYNC_TEST_RESULT 			0x01A2
-
-#define ZT_COVER_CONTROL_REG			0x023E
-
-#define ZT_REJECT_ZONE_AREA			0x01AD
-
-#define	ZT_EDGE_LANDSCAPE_MODE					0x0038
-#define	ZT_EDGE_REJECT_PORT_SIDE_UP_DOWN_DIV	0x0039
-#define	ZT_EDGE_REJECT_PORT_SIDE_UP_WIDTH		0x003A
-#define	ZT_EDGE_REJECT_PORT_SIDE_DOWN_WIDTH		0x003E
-#define	ZT_EDGE_REJECT_PORT_EDGE_EXCEPT_SEL		0x003F
-#define	ZT_EDGE_REJECT_PORT_EDGE_EXCEPT_START	0x0040
-#define	ZT_EDGE_REJECT_PORT_EDGE_EXCEPT_END		0x0041
-//#define	ZT_EDGE_GRIP_PORT_TOP_BOT_WIDTH			0x0042
-#define	ZT_EDGE_GRIP_PORT_SIDE_WIDTH			0x0045
-#define	ZT_EDGE_REJECT_LAND_SIDE_WIDTH			0x0046
-#define	ZT_EDGE_REJECT_LAND_TOP_BOT_WIDTH		0x0047
-#define	ZT_EDGE_GRIP_LAND_SIDE_WIDTH			0x0048
-#define	ZT_EDGE_GRIP_LAND_TOP_BOT_WIDTH			0x0049
-
-enum grip_write_mode {
-	G_NONE				= 0,
-	G_SET_EDGE_HANDLER		= 1,
-	G_SET_EDGE_ZONE			= 2,
-	G_SET_NORMAL_MODE		= 4,
-	G_SET_LANDSCAPE_MODE	= 8,
-	G_CLR_LANDSCAPE_MODE	= 16,
-};
-enum grip_set_data {
-	ONLY_EDGE_HANDLER		= 0,
-	GRIP_ALL_DATA			= 1,
-};
-
-#define ZT_RESOLUTION_EXPANDER			0x0186
-#define ZT_MUTUAL_AMP_V_SEL			0x02F9
-#define ZT_SX_AMP_V_SEL				0x02DF
-#define ZT_SX_SUB_V_SEL				0x02E0
-#define ZT_SY_AMP_V_SEL				0x02EC
-#define ZT_SY_SUB_V_SEL				0x02ED
-#define ZT_CHECKSUM					0x03DF
-#define ZT_JITTER_SAMPLING_CNT			0x001F
-
-#define ZT_SY_SAT_FREQUENCY			0x03E0
-#define ZT_SY_SAT_N_COUNT			0x03E1
-#define ZT_SY_SAT_U_COUNT			0x03E2
-#define ZT_SY_SAT_RS0_TIME			0x03E3
-#define ZT_SY_SAT_RBG_SEL			0x03E4
-#define ZT_SY_SAT_AMP_V_SEL			0x03E5
-#define ZT_SY_SAT_SUB_V_SEL			0x03E6
-
-#define ZT_SY_SAT2_FREQUENCY		0x03E7
-#define ZT_SY_SAT2_N_COUNT			0x03E8
-#define ZT_SY_SAT2_U_COUNT			0x03E9
-#define ZT_SY_SAT2_RS0_TIME			0x03EA
-#define ZT_SY_SAT2_RBG_SEL			0x03EB
-#define ZT_SY_SAT2_AMP_V_SEL		0x03EC
-#define ZT_SY_SAT2_SUB_V_SEL		0x03ED
-
-#define ZT_PROXIMITY_XDATA			0x030E
-#define ZT_PROXIMITY_YDATA			0x030F
-#define ZT_PROXIMITY_DETECT			0x0024
-#define ZT_PROXIMITY_THRESHOLD		0x023F
-#define ABS_MT_CUSTOM2		0x3f	/* custom event only for sensor */
-
-
-#define ZT_POCKET_DETECT			0x0037
-
-#define CORRECT_CHECK_SUM			0x55AA
-
-#define REG_FOD_AREA_STR_X				0x013B
-#define REG_FOD_AREA_STR_Y				0x013C
-#define REG_FOD_AREA_END_X				0x013E
-#define REG_FOD_AREA_END_Y				0x013F
-
-#define REG_FOD_MODE_SET				0x0142
-
-/* Interrupt & status register flag bit */
-#define BIT_PT_CNT_CHANGE	0
-#define BIT_DOWN		1
-#define BIT_MOVE		2
-#define BIT_UP			3
-#define BIT_PALM		4
-#define BIT_PALM_REJECT		5
-#define BIT_GESTURE		6
-#define RESERVED_1		7
-#define BIT_WEIGHT_CHANGE	8
-#define BIT_POCKET_MODE		8
-#define BIT_PT_NO_CHANGE	9
-#define BIT_REJECT		10
-#define BIT_PT_EXIST		11
-#define BIT_PROXIMITY		12
-#define BIT_MUST_ZERO		13
-#define BIT_DEBUG		14
-#define BIT_ICON_EVENT		15
-
-/* button */
-#define BIT_O_ICON0_DOWN	0
-#define BIT_O_ICON1_DOWN	1
-#define BIT_O_ICON2_DOWN	2
-#define BIT_O_ICON3_DOWN	3
-#define BIT_O_ICON4_DOWN	4
-#define BIT_O_ICON5_DOWN	5
-#define BIT_O_ICON6_DOWN	6
-#define BIT_O_ICON7_DOWN	7
-
-#define BIT_O_ICON0_UP		8
-#define BIT_O_ICON1_UP		9
-#define BIT_O_ICON2_UP		10
-#define BIT_O_ICON3_UP		11
-#define BIT_O_ICON4_UP		12
-#define BIT_O_ICON5_UP		13
-#define BIT_O_ICON6_UP		14
-#define BIT_O_ICON7_UP		15
-
-
-#define SUB_BIT_EXIST		0
-#define SUB_BIT_DOWN		1
-#define SUB_BIT_MOVE		2
-#define SUB_BIT_UP		3
-#define SUB_BIT_UPDATE		4
-#define SUB_BIT_WAIT		5
-
-/* zt_DEBUG_REG */
-#define DEF_DEVICE_STATUS_NPM			0
-#define DEF_DEVICE_STATUS_WALLET_COVER_MODE	1
-#define DEF_DEVICE_STATUS_NOISE_MODE		2
-#define DEF_DEVICE_STATUS_WATER_MODE		3
-#define DEF_DEVICE_STATUS_LPM__MODE		4
-#define BIT_GLOVE_TOUCH				5
-#define DEF_DEVICE_STATUS_PALM_DETECT		10
-#define DEF_DEVICE_STATUS_SVIEW_MODE		11
-
-/* zt_zt_COVER_CONTROL_REG */
-#define WALLET_COVER_CLOSE	0x0000
-#define VIEW_COVER_CLOSE	0x0100
-#define COVER_OPEN			0x0200
-#define LED_COVER_CLOSE		0x0700
-#define CLEAR_COVER_CLOSE	0x0800
-#define CLEAR_SIDE_VIEW_COVER_CLOSE	0x0F00
-#define MINI_SVIEW_WALLET_COVER_CLOSE	0x1000
-
-enum zt_cover_id {
-	ZT_FLIP_WALLET = 0,
-	ZT_VIEW_COVER,
-	ZT_COVER_NOTHING1,
-	ZT_VIEW_WIRELESS,
-	ZT_COVER_NOTHING2,
-	ZT_CHARGER_COVER,
-	ZT_VIEW_WALLET,
-	ZT_LED_COVER,
-	ZT_CLEAR_FLIP_COVER,
-	ZT_QWERTY_KEYBOARD_EUR,
-	ZT_QWERTY_KEYBOARD_KOR,
-	ZT_NEON_COVER,
-	ZT_CLEAR_SIDE_VIEW_COVER = 15,
-	ZT_MINI_SVIEW_WALLET_COVER = 16,
-	ZT_MONTBLANC_COVER = 100,
-};
-
-#define zinitix_bit_set(val, n)		((val) &= ~(1<<(n)), (val) |= (1<<(n)))
-#define zinitix_bit_clr(val, n)		((val) &= ~(1<<(n)))
-#define zinitix_bit_test(val, n)	((val) & (1<<(n)))
-#define zinitix_swap_v(a, b, t)		((t) = (a), (a) = (b), (b) = (t))
-#define zinitix_swap_16(s)			(((((s) & 0xff) << 8) | (((s) >> 8) & 0xff)))
-
-/* REG_USB_STATUS : optional setting from AP */
-#define DEF_OPTIONAL_MODE_USB_DETECT_BIT		0
-#define	DEF_OPTIONAL_MODE_SVIEW_DETECT_BIT		1
-#define DEF_OPTIONAL_MODE_SENSITIVE_BIT		2
-#define DEF_OPTIONAL_MODE_EDGE_SELECT			3
-#define	DEF_OPTIONAL_MODE_DUO_TOUCH		4
-#define DEF_OPTIONAL_MODE_TOUCHABLE_AREA		5
-#define DEF_OPTIONAL_MODE_EAR_DETECT		6
-#define DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL		7
-#define DEF_OPTIONAL_MODE_POCKET_MODE		8
-#define DEF_OPTIONAL_MODE_OTG_MODE		15
-
-/* end header file */
-
-#define DEF_MIS_CAL_SPEC_MIN 40
-#define DEF_MIS_CAL_SPEC_MAX 160
-#define DEF_MIS_CAL_SPEC_MID 100
-#define ZT_MIS_CAL_SET		0x00D0
-#define ZT_MIS_CAL_RESULT	0x00D1
-
-#define TOUCH_PRINT_INFO_DWORK_TIME 30000 /* 30 secs */
-
-typedef enum {
-	SPONGE_EVENT_TYPE_SPAY			= 0x04,
-	SPONGE_EVENT_TYPE_SINGLE_TAP		= 0x08,
-	SPONGE_EVENT_TYPE_AOD_PRESS		= 0x09,
-	SPONGE_EVENT_TYPE_AOD_LONGPRESS		= 0x0A,
-	SPONGE_EVENT_TYPE_AOD_DOUBLETAB		= 0x0B,
-	SPONGE_EVENT_TYPE_FOD_PRESS			= 0x0F,
-	SPONGE_EVENT_TYPE_FOD_RELEASE		= 0x10,
-	SPONGE_EVENT_TYPE_FOD_OUT			= 0x11,
-} SPONGE_EVENT_TYPE;
-
-/* Touch Screen */
-#define TSP_CMD_STR_LEN			32
-#define TSP_CMD_RESULT_STR_LEN		3264	//34*16*6
-#define TSP_CMD_PARAM_NUM		8
-#define TSP_CMD_X_NUM			34
-#define TSP_CMD_Y_NUM			16
-#define TSP_CMD_NODE_NUM		(TSP_CMD_Y_NUM * TSP_CMD_X_NUM)
-#define tostring(x) #x
-
-struct tsp_raw_data {
-	s16 cnd_data[TSP_CMD_NODE_NUM];
-	s16 dnd_data[TSP_CMD_NODE_NUM];
-	s16 hfdnd_data[TSP_CMD_NODE_NUM];
-	s16 delta_data[TSP_CMD_NODE_NUM];
-	s16 vgap_data[TSP_CMD_NODE_NUM];
-	s16 hgap_data[TSP_CMD_NODE_NUM];
-	s16 rxshort_data[TSP_CMD_NODE_NUM];
-	s16 txshort_data[TSP_CMD_NODE_NUM];
-	s16 selfdnd_data[TSP_CMD_NODE_NUM];
-	u16 ssr_data[TSP_CMD_NODE_NUM];
-	s16 self_sat_dnd_data[TSP_CMD_NODE_NUM];
-	s16 self_vgap_data[TSP_CMD_NODE_NUM];
-	s16 self_hgap_data[TSP_CMD_NODE_NUM];
-	s16 jitter_data[TSP_CMD_NODE_NUM];
-	s16 amp_check_data[TSP_CMD_NODE_NUM];
-	s16 reference_data[TSP_CMD_NODE_NUM];
-	s16 reference_data_abnormal[TSP_CMD_NODE_NUM];
-	s16 charge_pump_data[TSP_CMD_NODE_NUM];
-	u16 channel_test_data[5];
-};
-
-/* ----------------------------------------
- * write 0xE4 [ 11 | 10 | 01 | 00 ]
- * MSB <-------------------> LSB
- * read 0xE4
- * mapping sequnce : LSB -> MSB
- * struct sec_ts_test_result {
- * * assy : front + OCTA assay
- * * module : only OCTA
- *	 union {
- *		 struct {
- *			 u8 assy_count:2;	-> 00
- *			 u8 assy_result:2;	-> 01
- *			 u8 module_count:2;	-> 10
- *			 u8 module_result:2;	-> 11
- *		 } __attribute__ ((packed));
- *		 unsigned char data[1];
- *	 };
- *};
- * ----------------------------------------
- */
-struct ts_test_result {
-	union {
-		struct {
-			u8 assy_count:2;
-			u8 assy_result:2;
-			u8 module_count:2;
-			u8 module_result:2;
-		} __attribute__ ((packed));
-		unsigned char data[1];
-	};
-};
-#define TEST_OCTA_MODULE	1
-#define TEST_OCTA_ASSAY		2
-
-#define TEST_OCTA_NONE		0
-#define TEST_OCTA_FAIL		1
-#define TEST_OCTA_PASS		2
-
-#define TSP_NORMAL_EVENT_MSG	1
-static int m_ts_debug_mode = ZINITIX_DEBUG;
-struct tsp_callbacks {
-	void (*inform_charger)(struct tsp_callbacks *tsp_cb, bool mode);
-};
-
-#ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
-#define SECURE_TOUCH_ENABLED	1
-#define SECURE_TOUCH_DISABLED	0
-static bool old_ta_status;
-#endif
-
-static bool g_ta_connected =0;
-typedef union {
-	u16 optional_mode;
-	struct select_mode {
-		u16 flag;
-	} select_mode;
-} zt_setting;
-
-#if ESD_TIMER_INTERVAL
-static struct workqueue_struct *esd_tmr_workqueue;
-#endif
-
-#define TOUCH_V_FLIP	0x01
-#define TOUCH_H_FLIP	0x02
-#define TOUCH_XY_SWAP	0x04
-
-#define RETRY_CNT	3
-struct capa_info {
-	u16 vendor_id;
-	u16 ic_revision;
-	u16 fw_version;
-	u16 fw_minor_version;
-	u16 reg_data_version;
-	u16 threshold;
-	u16 key_threshold;
-	u16 dummy_threshold;
-	u32 ic_fw_size;
-	u32 MaxX;
-	u32 MaxY;
-	u16 multi_fingers;
-	u16 button_num;
-	u16 ic_int_mask;
-	u16 x_node_num;
-	u16 y_node_num;
-	u16 total_node_num;
-	u16 hw_id;
-	u16 afe_frequency;
-	u16 shift_value;
-	u16 mutual_amp_v_sel;
-	u16 n_cnt;
-	u16 u_cnt;
-	u16 is_zmt200;
-	u16 sx_amp_v_sel;
-	u16 sx_sub_v_sel;
-	u16 sy_amp_v_sel;
-	u16 sy_sub_v_sel;
-	u16 current_touch_mode;
-	u8 gesture_support;
-};
-
-enum work_state {
-	NOTHING = 0,
-	NORMAL,
-	ESD_TIMER,
-	EALRY_SUSPEND,
-	SUSPEND,
-	RESUME,
-	LATE_RESUME,
-	UPGRADE,
-	REMOVE,
-	SET_MODE,
-	HW_CALIBRAION,
-	RAW_DATA,
-	PROBE,
-	SLEEP_MODE_IN,
-	SLEEP_MODE_OUT,
-};
-
-enum {
-	BUILT_IN = 0,
-	UMS,
-	REQ_FW,
-	SPU,
-};
-
-struct zt_ts_info {
-	struct i2c_client *client;
-	struct input_dev *input_dev;
-	struct input_dev *input_dev_pad;
-	struct input_dev *input_dev_proximity;
-	struct zt_ts_platform_data *pdata;
-	char phys[32];
-	struct capa_info cap_info;
-	struct point_info touch_info[MAX_SUPPORTED_FINGER_NUM];
-	struct point_info touch_fod_info;
-	u8 fod_touch_vi_data[SEC_CMD_STR_LEN];
-	struct ts_coordinate cur_coord[MAX_SUPPORTED_FINGER_NUM];
-	struct ts_coordinate old_coord[MAX_SUPPORTED_FINGER_NUM];
-	unsigned char *fw_data;
-	u16 icon_event_reg;
-	u16 prev_icon_event;
-	int irq;
-	u8 work_state;
-	u8 finger_cnt1;
-	unsigned int move_count[MAX_SUPPORTED_FINGER_NUM];
-	struct mutex set_reg_lock;
-	struct mutex set_lpmode_lock;
-	struct mutex modechange;
-	struct mutex work_lock;
-	struct mutex raw_data_lock;
-	struct mutex i2c_mutex;
-	struct mutex sponge_mutex;
-	struct mutex power_init;
-
-	void (*register_cb)(void *);
-	struct tsp_callbacks callbacks;
-
-#if ESD_TIMER_INTERVAL
-	struct work_struct tmr_work;
-	struct timer_list esd_timeout_tmr;
-	struct timer_list *p_esd_timeout_tmr;
-	struct mutex lock;
-#endif
-	u16 touch_mode;
-	s16 cur_data[MAX_TRAW_DATA_SZ];
-	s16 sensitivity_data[TOUCH_SENTIVITY_MEASUREMENT_COUNT];
-	u8 update;
-
-	struct tsp_raw_data *raw_data;
-	struct sec_cmd_data sec;
-
-	struct delayed_work work_read_info;
-	bool info_work_done;
-
-	struct delayed_work ghost_check;
-	u8 tsp_dump_lock;
-
-	struct completion resume_done;
-
-#ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
-	atomic_t secure_enabled;
-	atomic_t secure_pending_irqs;
-	struct completion secure_powerdown;
-	struct completion secure_interrupt;
-#endif
-	struct ts_test_result	test_result;
-
-	s16 Gap_max_x;
-	s16 Gap_max_y;
-	s16 Gap_max_val;
-	s16 Gap_min_x;
-	s16 Gap_min_y;
-	s16 Gap_min_val;
-	s16 Gap_Gap_val;
-	s16 Gap_node_num;
-
-	struct pinctrl *pinctrl;
-	bool tsp_pwr_enabled;
-#ifdef CONFIG_VBUS_NOTIFIER
-	struct notifier_block vbus_nb;
-#endif
-	u8 cover_type;
-	bool flip_enable;
-	bool spay_enable;
-	bool fod_enable;
-	bool fod_lp_mode;
-	bool singletap_enable;
-	bool aod_enable;
-	bool aot_enable;
-	bool sleep_mode;
-	bool glove_touch;
-	u8 lpm_mode;
-	zt_setting m_optional_mode;
-
-	bool fod_with_finger_packet;
-	u8 fod_mode_set;
-	u8 fod_info_vi_trx[3];
-	u16 fod_info_vi_data_len;
-	u16 fod_rect[4];
-
-	u16 aod_rect[4];
-	u16 aod_active_area[3];
-
-	unsigned int scrub_id;
-	unsigned int scrub_x;
-	unsigned int scrub_y;
-
-	u8 grip_edgehandler_direction;
-	int grip_edgehandler_start_y;
-	int grip_edgehandler_end_y;
-	u16 grip_edge_range;
-	u8 grip_deadzone_up_x;
-	u8 grip_deadzone_dn_x;
-	int grip_deadzone_y;
-	u8 grip_landscape_mode;
-	int grip_landscape_edge;
-	u16 grip_landscape_deadzone;
-	u16 grip_landscape_top_deadzone;
-	u16 grip_landscape_bottom_deadzone;
-	u16 grip_landscape_top_gripzone;
-	u16 grip_landscape_bottom_gripzone;
-
-	u8 check_multi;
-	unsigned int multi_count;
-	unsigned int wet_count;
-	u8 touched_finger_num;
-	struct delayed_work work_print_info;
-	int print_info_cnt_open;
-	int print_info_cnt_release;
-	unsigned int comm_err_count;
-	u16 pressed_x[MAX_SUPPORTED_FINGER_NUM];
-	u16 pressed_y[MAX_SUPPORTED_FINGER_NUM];
-	long prox_power_off;
-
-	u8 ed_enable;
-	int pocket_enable;
-	u16 hover_event; /* keystring for protos */
-	u16 store_reg_data;
-
-	int noise_flag;
-	int flip_cover_flag;
-
-	u8 ito_test[4];
-	int tsp_page_size;
-	int fuzing_udelay;
-	bool zt7650m_enabled;
-	struct sec_tclm_data *tdata;
-};
-
+struct zt_ts_info *misc_info;
 #ifdef CONFIG_TRUSTONIC_TRUSTED_UI
 struct zt_ts_info *tui_tsp_info;
 extern int tui_force_close(uint32_t arg);
@@ -861,7 +27,7 @@ extern int tui_force_close(uint32_t arg);
 struct zt_ts_info *tui_tsp_info;
 #endif
 
-#ifdef CONFIG_DISPLAY_SAMSUNG
+#if defined(CONFIG_DISPLAY_SAMSUNG) || defined(CONFIG_DISPLAY_SAMSUNG_LEGO)
 extern int get_lcd_attached(char *mode);
 #endif
 #if defined(CONFIG_EXYNOS_DPU30)
@@ -869,12 +35,6 @@ int get_lcd_info(char *arg);
 #endif
 void zt_print_info(struct zt_ts_info *info);
 bool shutdown_is_on_going_tsp;
-static int ts_set_touchmode(u16 value);
-
-#if ESD_TIMER_INTERVAL
-static void esd_timer_stop(struct zt_ts_info *info);
-static void esd_timer_start(u16 sec, struct zt_ts_info *info);
-#endif
 
 void zt_delay(int ms)
 {
@@ -885,12 +45,19 @@ void zt_delay(int ms)
 }
 
 /* define i2c sub functions*/
-static inline s32 read_data(struct i2c_client *client,
+int read_data(struct i2c_client *client,
 		u16 reg, u8 *values, u16 length)
 {
 	struct zt_ts_info *info = i2c_get_clientdata(client);
-	s32 ret;
+	int ret;
 	int count = 0;
+	u8 *data;
+	int len;
+
+	if (length > 2)
+		len = length;
+	else
+		len = 2;
 
 	if (info->tsp_pwr_enabled == POWER_OFF) {
 		input_err(true, &client->dev,
@@ -916,61 +83,62 @@ static inline s32 read_data(struct i2c_client *client,
 		return -EBUSY;
 	}
 #endif
+
+//	input_err(true, &info->client->dev, "%s: reg:%04X len:%d\n", __func__, reg, length);
+	data = kzalloc(len, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	if (!data) {
+		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
+		return -1;
+	}
+
+	data[0] = (u8)(reg & 0xFF);
+	data[1] = (u8)((reg >> 8) & 0xFF);
 
 	mutex_lock(&info->i2c_mutex);
 
 retry:
 	/* select register*/
-	ret = i2c_master_send(client , (u8 *)&reg , 2);
+	ret = i2c_master_send(client , data , 2);
 	if (ret < 0) {
 		input_err(true, &info->client->dev, "%s: send failed %d, retry %d\n", __func__, ret, count);
 		zt_delay(1);
 
-		if (++count < RETRY_CNT)
+		if (++count < 8)
 			goto retry;
 
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
-		goto I2C_ERROR;
+		kfree(data);
+		return ret;
 	}
 	/* for setup tx transaction. */
+	memset(data, 0x00, len);
+
 	usleep_range(DELAY_FOR_TRANSCATION, DELAY_FOR_TRANSCATION);
-	ret = i2c_master_recv(client , values , length);
+	ret = i2c_master_recv(client , data, length);
 	if (ret < 0) {
 		input_err(true, &info->client->dev, "%s: recv failed %d\n", __func__, ret);
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
-		goto I2C_ERROR;
+		kfree(data);
+		return ret;
 	}
+
+	memcpy(values, data, length);
+	kfree(data);
 
 	usleep_range(DELAY_FOR_POST_TRANSCATION, DELAY_FOR_POST_TRANSCATION);
 	mutex_unlock(&info->i2c_mutex);
 	return length;
-
-I2C_ERROR:
-	if (info->work_state == PROBE) {
-		input_err(true, &client->dev,
-				"%s work state is PROBE.\n", __func__);
-		return ret;
-	}
-	if (info->work_state == ESD_TIMER) {
-		input_err(true, &client->dev,
-				"%s reset work queue be working.\n", __func__);
-		return -EIO;
-	}
-	info->work_state = NOTHING;
-	esd_timer_stop(info);
-	queue_work(esd_tmr_workqueue, &info->tmr_work);
-	return ret;
 }
 
-static inline s32 write_data(struct i2c_client *client,
+int write_data(struct i2c_client *client,
 		u16 reg, u8 *values, u16 length)
 {
 	struct zt_ts_info *info = i2c_get_clientdata(client);
-	s32 ret;
+	int ret;
 	int count = 0;
-	u8 pkt[66]; /* max packet */
+	u8 *pkt;
 
 	if (info->tsp_pwr_enabled == POWER_OFF) {
 		input_err(true, &client->dev,
@@ -999,9 +167,12 @@ static inline s32 write_data(struct i2c_client *client,
 
 	mutex_lock(&info->i2c_mutex);
 
-	pkt[0] = (reg) & 0xff; /* reg addr */
-	pkt[1] = (reg >> 8)&0xff;
-	memcpy((u8 *)&pkt[2], values, length);
+	pkt = kzalloc(66, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	pkt[0] = (u8)(reg & 0xFF);
+	pkt[1] = (u8)((reg >> 8) & 0xFF);
+
+	memcpy(&pkt[2], values, length);
+//	input_err(true, &info->client->dev, "%s: reg:%X len:%d\n", __func__, reg, length);
 
 retry:
 	ret = i2c_master_send(client , pkt , length + 2);
@@ -1009,36 +180,22 @@ retry:
 		input_err(true, &info->client->dev, "%s: failed %d, retry %d\n", __func__, ret, count);
 		usleep_range(1 * 1000, 1 * 1000);
 
-		if (++count < RETRY_CNT)
+		if (++count < 8)
 			goto retry;
 
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
-		goto I2C_ERROR;
+		kfree(pkt);
+		return ret;
 	}
 
+	kfree(pkt);
 	usleep_range(DELAY_FOR_POST_TRANSCATION, DELAY_FOR_POST_TRANSCATION);
 	mutex_unlock(&info->i2c_mutex);
 	return length;
-I2C_ERROR:
-	if (info->work_state == PROBE) {
-		input_err(true, &client->dev,
-				"%s work state is PROBE.\n", __func__);
-		return ret;
-	}
-	if (info->work_state == ESD_TIMER) {
-		input_err(true, &client->dev,
-				"%s reset work queue be working.\n", __func__);
-		return -EIO;
-	}
-	info->work_state = NOTHING;
-	esd_timer_stop(info);
-	queue_work(esd_tmr_workqueue, &info->tmr_work);
-	return ret;
-
 }
 
-static inline s32 write_reg(struct i2c_client *client, u16 reg, u16 value)
+int write_reg(struct i2c_client *client, u16 reg, u16 value)
 {
 	if (write_data(client, reg, (u8 *)&value, 2) < 0)
 		return I2C_FAIL;
@@ -1046,11 +203,12 @@ static inline s32 write_reg(struct i2c_client *client, u16 reg, u16 value)
 	return I2C_SUCCESS;
 }
 
-static inline s32 write_cmd(struct i2c_client *client, u16 reg)
+int write_cmd(struct i2c_client *client, u16 reg)
 {
 	struct zt_ts_info *info = i2c_get_clientdata(client);
-	s32 ret;
+	int ret;
 	int count = 0;
+	u8 *data;
 
 	if (info->tsp_pwr_enabled == POWER_OFF) {
 		input_err(true, &client->dev,
@@ -1076,51 +234,52 @@ static inline s32 write_cmd(struct i2c_client *client, u16 reg)
 		return -EBUSY;
 	}
 #endif
+
+	data = kzalloc(2, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	if (!data) {
+		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
+		return -1;
+	}
+	data[0] = (u8)(reg & 0xFF);
+	data[1] = (u8)((reg >> 8) & 0xFF);
 
 	mutex_lock(&info->i2c_mutex);
 
 retry:
-	ret = i2c_master_send(client , (u8 *)&reg , 2);
+//	input_info(true, &info->client->dev, "%s: reg:%04X\n", __func__, reg);
+	ret = i2c_master_send(client , data , 2);
 	if (ret < 0) {
 		input_err(true, &info->client->dev, "%s: failed %d, retry %d\n", __func__, ret, count);
 		zt_delay(1);
 
-		if (++count < RETRY_CNT)
+		if (++count < 8)
 			goto retry;
 
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
-		goto I2C_ERROR;
+		kfree(data);
+		return ret;
 	}
 
+	kfree(data);
 	usleep_range(DELAY_FOR_POST_TRANSCATION, DELAY_FOR_POST_TRANSCATION);
 	mutex_unlock(&info->i2c_mutex);
 	return I2C_SUCCESS;
-
-I2C_ERROR:
-	if (info->work_state == PROBE) {
-		input_err(true, &client->dev,
-				"%s work state is PROBE.\n", __func__);
-		return ret;
-	}
-	if (info->work_state == ESD_TIMER) {
-		input_err(true, &client->dev,
-				"%s reset work queue be working.\n", __func__);
-		return -EIO;
-	}
-	info->work_state = NOTHING;
-	esd_timer_stop(info);
-	queue_work(esd_tmr_workqueue, &info->tmr_work);
-	return ret;
-
 }
 
-static inline s32 read_raw_data(struct i2c_client *client,
+int read_raw_data(struct i2c_client *client,
 		u16 reg, u8 *values, u16 length)
 {
 	struct zt_ts_info *info = i2c_get_clientdata(client);
-	s32 ret;
+	int ret;
 	int count = 0;
+	u8 *data;
+	int len;
+
+	if (length > 2)
+		len = length;
+	else
+		len = 2;
 
 	if (info->tsp_pwr_enabled == POWER_OFF) {
 		input_err(true, &client->dev,
@@ -1146,61 +305,65 @@ static inline s32 read_raw_data(struct i2c_client *client,
 		return -EBUSY;
 	}
 #endif
+
+	data = kzalloc(len, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	if (!data) {
+		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
+		return -1;
+	}
+	data[0] = (u8)(reg & 0xFF);
+	data[1] = (u8)((reg >> 8) & 0xFF);
 
 	mutex_lock(&info->i2c_mutex);
 
 retry:
 	/* select register */
-	ret = i2c_master_send(client , (u8 *)&reg , 2);
+	ret = i2c_master_send(client , data , 2);
 	if (ret < 0) {
 		input_err(true, &info->client->dev, "%s: send failed %d, retry %d\n", __func__, ret, count);
 		zt_delay(1);
 
-		if (++count < RETRY_CNT)
+		if (++count < 8)
 			goto retry;
 
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
-		goto I2C_ERROR;
+		kfree(data);
+		return ret;
 	}
 
 	/* for setup tx transaction. */
 	usleep_range(200, 200);
 
-	ret = i2c_master_recv(client , values , length);
+	memset(data, 0x00, len);
+	ret = i2c_master_recv(client, data, length);
 	if (ret < 0) {
 		input_err(true, &info->client->dev, "%s: recv failed %d\n", __func__, ret);
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
-		goto I2C_ERROR;
+		kfree(data);
+		return ret;
 	}
+	memcpy(values, data, len);
 
+	kfree(data);
 	usleep_range(DELAY_FOR_POST_TRANSCATION, DELAY_FOR_POST_TRANSCATION);
 	mutex_unlock(&info->i2c_mutex);
 	return length;
-
-I2C_ERROR:
-	if (info->work_state == PROBE) {
-		input_err(true, &client->dev,
-				"%s work state is PROBE.\n", __func__);
-		return ret;
-	}
-	if (info->work_state == ESD_TIMER) {
-		input_err(true, &client->dev,
-				"%s reset work be working.\n", __func__);
-		return -EIO;
-	}
-	info->work_state = NOTHING;
-	esd_timer_stop(info);
-	queue_work(esd_tmr_workqueue, &info->tmr_work);
-	return ret;
 }
 
-static inline s32 read_firmware_data(struct i2c_client *client,
+int read_firmware_data(struct i2c_client *client,
 		u16 addr, u8 *values, u16 length)
 {
 	struct zt_ts_info *info = i2c_get_clientdata(client);
-	s32 ret;
+	int ret;
+	u8 *data;
+	int len;
+
+	if (length > 2)
+		len = length;
+	else
+		len = 2;
 
 	if (info->tsp_pwr_enabled == POWER_OFF) {
 		input_err(true, &client->dev,
@@ -1227,10 +390,17 @@ static inline s32 read_firmware_data(struct i2c_client *client,
 	}
 #endif
 
-	mutex_lock(&info->i2c_mutex);
+	data = kzalloc(len, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	if (!data) {
+		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
+		return -1;
+	}
+	data[0] = (u8)(addr & 0xFF);
+	data[1] = (u8)((addr >> 8) & 0xFF);
 
+	mutex_lock(&info->i2c_mutex);
 	/* select register*/
-	ret = i2c_master_send(client , (u8 *)&addr , 2);
+	ret = i2c_master_send(client , data , 2);
 	if (ret < 0) {
 		input_err(true, &info->client->dev, "%s: send failed %d\n", __func__, ret);
 		info->comm_err_count++;
@@ -1241,22 +411,27 @@ static inline s32 read_firmware_data(struct i2c_client *client,
 	/* for setup tx transaction. */
 	zt_delay(1);
 
-	ret = i2c_master_recv(client , values , length);
+	memset(data, 0x00, length);
+
+	ret = i2c_master_recv(client , data, length);
 	if (ret < 0) {
 		input_err(true, &info->client->dev, "%s: recv failed %d\n", __func__, ret);
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
+		kfree(data);
 		return ret;
 	}
 
+	memcpy(values, data, length);
+
 	usleep_range(DELAY_FOR_POST_TRANSCATION, DELAY_FOR_POST_TRANSCATION);
 	mutex_unlock(&info->i2c_mutex);
+	kfree(data);
 	return length;
 }
 
-static void zt_set_optional_mode(struct zt_ts_info *info, int event, bool enable)
+void zt_set_optional_mode(struct zt_ts_info *info, int event, bool enable)
 {
-	mutex_lock(&info->power_init);
 	mutex_lock(&info->set_reg_lock);
 	if (enable)
 		zinitix_bit_set(info->m_optional_mode.select_mode.flag, event);
@@ -1267,13 +442,17 @@ static void zt_set_optional_mode(struct zt_ts_info *info, int event, bool enable
 		input_info(true, &info->client->dev, "%s, fail optional mode set\n", __func__);
 
 	mutex_unlock(&info->set_reg_lock);
-	mutex_unlock(&info->power_init);
 }
 
-static int ts_read_from_sponge(struct zt_ts_info *info, u16 offset, u8* value, int len)
+int ts_read_from_sponge(struct zt_ts_info *info, u16 offset, u8* value, int len)
 {
 	int ret = 0;
 	u8 pkt[66];
+
+	if (!info->pdata->use_sponge) {
+		input_err(true, &info->client->dev, "%s: not using sponge\n", __func__);
+		return -EIO;
+	}
 
 	pkt[0] = offset & 0xFF;
 	pkt[1] = (offset >> 8) & 0xFF;
@@ -1281,7 +460,6 @@ static int ts_read_from_sponge(struct zt_ts_info *info, u16 offset, u8* value, i
 	pkt[2] = len & 0xFF;
 	pkt[3] = (len >> 8) & 0xFF;
 
-	mutex_lock(&info->power_init);
 	mutex_lock(&info->sponge_mutex);
 	if (write_data(info->client, ZT_SPONGE_READ_REG, (u8 *)&pkt, 4) < 0) {
 		input_err(true, &info->client->dev, "%s: fail to write sponge command\n", __func__);
@@ -1293,17 +471,20 @@ static int ts_read_from_sponge(struct zt_ts_info *info, u16 offset, u8* value, i
 		ret = -EIO;
 	}
 	mutex_unlock(&info->sponge_mutex);
-	mutex_unlock(&info->power_init);
 
 	return ret;
 }
 
-static int ts_write_to_sponge(struct zt_ts_info *info, u16 offset, u8 *value, int len)
+int ts_write_to_sponge(struct zt_ts_info *info, u16 offset, u8 *value, int len)
 {
 	int ret = 0;
 	u8 pkt[66];
 
-	mutex_lock(&info->power_init);
+	if (!info->pdata->use_sponge) {
+		input_err(true, &info->client->dev, "%s: not using sponge\n", __func__);
+		return -EIO;
+	}
+
 	mutex_lock(&info->sponge_mutex);
 
 	pkt[0] = offset & 0xFF;
@@ -1324,7 +505,6 @@ static int ts_write_to_sponge(struct zt_ts_info *info, u16 offset, u8 *value, in
 		ret = -EIO;
 	}
 	mutex_unlock(&info->sponge_mutex);
-	mutex_unlock(&info->power_init);
 
 	return ret;
 }
@@ -1389,6 +569,11 @@ void ts_check_custom_library(struct zt_ts_info *info)
 	u8 data[10] = { 0 };
 	int ret;
 
+	if (!info->pdata->use_sponge) {
+		input_err(true, &info->client->dev, "%s: not using sponge\n", __func__);
+		return;
+	}
+
 	ret = read_data(info->client, ZT_SPONGE_READ_INFO, &data[0], 10);
 	if (ret < 0)
 		input_err(true, &info->client->dev, "%s: fail to read status reg\n", __func__);
@@ -1405,40 +590,37 @@ void ts_check_custom_library(struct zt_ts_info *info)
 	ret = get_fod_info(info);
 	if (ret < 0)
 		input_err(true, &info->client->dev, "%s: fail to read fod info\n", __func__);
-
-	data[0] = 0;
-	ret = read_data(info->client, ZT_GET_FOD_WITH_FINGER_PACKET, data, 1);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,
-				"%s: fail to read fod_with_finger_packet, set as false\n", __func__);
-		info->fod_with_finger_packet = false;
-	} else {
-		input_info(true, &info->client->dev, "%s: fod_with_finger_packet: %d\n", __func__, data[0]);
-		info->fod_with_finger_packet = !!data[0];
-	}
 }
 
-static void zt_set_lp_mode(struct zt_ts_info *info, int event, bool enable)
+void zt_set_lp_mode(struct zt_ts_info *info, int event, bool enable)
 {
 	int ret;
 
-	mutex_lock(&info->set_lpmode_lock);
+	mutex_lock(&info->set_reg_lock);
 
 	if (enable)
 		zinitix_bit_set(info->lpm_mode, event);
 	else
 		zinitix_bit_clr(info->lpm_mode, event);
 
-	ret = ts_write_to_sponge(info, ZT_SPONGE_LP_FEATURE, &info->lpm_mode, 1);
-	if (ret < 0)
-		input_err(true, &info->client->dev, "%s: fail to write sponge\n", __func__);
+	if (info->pdata->use_sponge) {
+		ret = ts_write_to_sponge(info, ZT_SPONGE_LP_FEATURE, &info->lpm_mode, 1);
+		if (ret < 0)
+			input_err(true, &info->client->dev, "%s: fail to write sponge\n", __func__);
+	} else {
+		if (write_reg(info->client, ZT_LPM_MODE_REG, info->lpm_mode) != I2C_SUCCESS)
+			input_info(true, &info->client->dev, "%s, fail lpm mode set\n", __func__);
+	}
 
-	mutex_unlock(&info->set_lpmode_lock);
+	mutex_unlock(&info->set_reg_lock);
 }
 
 #ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
 static irqreturn_t zt_touch_work(int irq, void *data);
-static void clear_report_data(struct zt_ts_info *info);
+#if ESD_TIMER_INTERVAL
+static void esd_timer_stop(struct zt_ts_info *info);
+static void esd_timer_start(u16 sec, struct zt_ts_info *info);
+#endif
 static irqreturn_t secure_filter_interrupt(struct zt_ts_info *info)
 {
 	if (atomic_read(&info->secure_enabled) == SECURE_TOUCH_ENABLED) {
@@ -1636,78 +818,24 @@ static void secure_touch_stop(struct zt_ts_info *info, bool stop)
 }
 #endif
 
-#ifdef CONFIG_INPUT_ENABLED
-static int  zt_ts_open(struct input_dev *dev);
-static void zt_ts_close(struct input_dev *dev);
-#endif
 
-static bool zt_power_control(struct zt_ts_info *info, u8 ctl);
 static int zt_pinctrl_configure(struct zt_ts_info *info, bool active);
 
 static bool init_touch(struct zt_ts_info *info);
-static bool mini_init_touch(struct zt_ts_info *info);
-static void clear_report_data(struct zt_ts_info *info);
-
 #if ESD_TIMER_INTERVAL
+static void esd_timer_start(u16 sec, struct zt_ts_info *info);
+static void esd_timer_stop(struct zt_ts_info *info);
 static void esd_timer_init(struct zt_ts_info *info);
 static void esd_timeout_handler(struct timer_list *t);
 #endif
 
-static void zt_display_rawdata(struct zt_ts_info *info, struct tsp_raw_data *raw_data, int type, int gap);
 void zt_set_grip_type(struct zt_ts_info *info, u8 set_type);
 
-#ifdef TCLM_CONCEPT
-int get_zt_tsp_nvm_data(struct zt_ts_info *info, u8 addr, u8 *values, u16 length);
-int set_zt_tsp_nvm_data(struct zt_ts_info *info, u8 addr, u8 *values, u16 length);
-#endif
 
 void location_detect(struct zt_ts_info *info, char *loc, int x, int y);
 
-#ifdef USE_MISC_DEVICE
-static long ts_misc_fops_ioctl(struct file *filp, unsigned int cmd, unsigned long arg);
-static int ts_misc_fops_open(struct inode *inode, struct file *filp);
-static int ts_misc_fops_close(struct inode *inode, struct file *filp);
 
-static const struct file_operations ts_misc_fops = {
-	.owner = THIS_MODULE,
-	.open = ts_misc_fops_open,
-	.release = ts_misc_fops_close,
-	//.unlocked_ioctl = ts_misc_fops_ioctl,
-	.compat_ioctl = ts_misc_fops_ioctl,
-};
-
-static struct miscdevice touch_misc_device = {
-	.minor = MISC_DYNAMIC_MINOR,
-	.name = "zinitix_touch_misc",
-	.fops = &ts_misc_fops,
-};
-
-#define TOUCH_IOCTL_BASE	0xbc
-#define TOUCH_IOCTL_GET_DEBUGMSG_STATE		_IOW(TOUCH_IOCTL_BASE, 0, int)
-#define TOUCH_IOCTL_SET_DEBUGMSG_STATE		_IOW(TOUCH_IOCTL_BASE, 1, int)
-#define TOUCH_IOCTL_GET_CHIP_REVISION		_IOW(TOUCH_IOCTL_BASE, 2, int)
-#define TOUCH_IOCTL_GET_FW_VERSION			_IOW(TOUCH_IOCTL_BASE, 3, int)
-#define TOUCH_IOCTL_GET_REG_DATA_VERSION	_IOW(TOUCH_IOCTL_BASE, 4, int)
-#define TOUCH_IOCTL_VARIFY_UPGRADE_SIZE		_IOW(TOUCH_IOCTL_BASE, 5, int)
-#define TOUCH_IOCTL_VARIFY_UPGRADE_DATA		_IOW(TOUCH_IOCTL_BASE, 6, int)
-#define TOUCH_IOCTL_START_UPGRADE			_IOW(TOUCH_IOCTL_BASE, 7, int)
-#define TOUCH_IOCTL_GET_X_NODE_NUM			_IOW(TOUCH_IOCTL_BASE, 8, int)
-#define TOUCH_IOCTL_GET_Y_NODE_NUM			_IOW(TOUCH_IOCTL_BASE, 9, int)
-#define TOUCH_IOCTL_GET_TOTAL_NODE_NUM		_IOW(TOUCH_IOCTL_BASE, 10, int)
-#define TOUCH_IOCTL_SET_RAW_DATA_MODE		_IOW(TOUCH_IOCTL_BASE, 11, int)
-#define TOUCH_IOCTL_GET_RAW_DATA			_IOW(TOUCH_IOCTL_BASE, 12, int)
-#define TOUCH_IOCTL_GET_X_RESOLUTION		_IOW(TOUCH_IOCTL_BASE, 13, int)
-#define TOUCH_IOCTL_GET_Y_RESOLUTION		_IOW(TOUCH_IOCTL_BASE, 14, int)
-#define TOUCH_IOCTL_HW_CALIBRAION			_IOW(TOUCH_IOCTL_BASE, 15, int)
-#define TOUCH_IOCTL_GET_REG					_IOW(TOUCH_IOCTL_BASE, 16, int)
-#define TOUCH_IOCTL_SET_REG					_IOW(TOUCH_IOCTL_BASE, 17, int)
-#define TOUCH_IOCTL_SEND_SAVE_STATUS		_IOW(TOUCH_IOCTL_BASE, 18, int)
-#define TOUCH_IOCTL_DONOT_TOUCH_EVENT		_IOW(TOUCH_IOCTL_BASE, 19, int)
-#endif
-
-struct zt_ts_info *misc_info;
-
-static void zt_ts_esd_timer_stop(struct zt_ts_info *info)
+void zt_ts_esd_timer_stop(struct zt_ts_info *info)
 {
 #if ESD_TIMER_INTERVAL
 	esd_timer_stop(info);
@@ -1716,7 +844,7 @@ static void zt_ts_esd_timer_stop(struct zt_ts_info *info)
 #endif
 }
 
-static void zt_ts_esd_timer_start(struct zt_ts_info *info)
+void zt_ts_esd_timer_start(struct zt_ts_info *info)
 {
 #if ESD_TIMER_INTERVAL
 	esd_timer_start(CHECK_ESD_TIMER, info);
@@ -1724,11 +852,10 @@ static void zt_ts_esd_timer_start(struct zt_ts_info *info)
 			SCAN_RATE_HZ * ESD_TIMER_INTERVAL);
 #endif
 }
-static void set_cover_type(struct zt_ts_info *info, bool enable)
+
+void set_cover_type(struct zt_ts_info *info, bool enable)
 {
 	struct i2c_client *client = info->client;
-
-	mutex_lock(&info->power_init);
 
 	if (enable) {
 		switch (info->cover_type) {
@@ -1758,12 +885,10 @@ static void set_cover_type(struct zt_ts_info *info, bool enable)
 		write_reg(client, ZT_COVER_CONTROL_REG, COVER_OPEN);
 	}
 
-	mutex_unlock(&info->power_init);
-
 	input_info(true, &info->client->dev, "%s: type %d enable %d\n", __func__, info->cover_type, enable);
 }
 
-static bool get_raw_data(struct zt_ts_info *info, u8 *buff, int skip_cnt)
+bool get_raw_data(struct zt_ts_info *info, u8 *buff, int skip_cnt)
 {
 	struct i2c_client *client = info->client;
 	struct zt_ts_platform_data *pdata = info->pdata;
@@ -1827,7 +952,7 @@ static bool get_raw_data(struct zt_ts_info *info, u8 *buff, int skip_cnt)
 	return true;
 }
 
-static bool ts_get_raw_data(struct zt_ts_info *info)
+bool ts_get_raw_data(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
 	u32 total_node = info->cap_info.total_node_num;
@@ -1838,7 +963,7 @@ static bool ts_get_raw_data(struct zt_ts_info *info)
 		return true;
 	}
 
-	sz = total_node * 2 + sizeof(struct point_info) * MAX_SUPPORTED_FINGER_NUM;
+	sz = (u32)(total_node * 2 + sizeof(struct point_info) * MAX_SUPPORTED_FINGER_NUM);
 
 	if (read_raw_data(info->client, ZT_RAWDATA_REG,
 				(char *)info->cur_data, sz) < 0) {
@@ -1862,7 +987,7 @@ static void zt_ts_fod_event_report(struct zt_ts_info *info, struct point_info to
 		return;
 
 	if ((touch_info.byte01.value_u8bit == 0)
-			 || (touch_info.byte01.value_u8bit == 1)) {
+			|| (touch_info.byte01.value_u8bit == 1)) {
 		info->scrub_id = SPONGE_EVENT_TYPE_FOD_PRESS;
 
 		info->scrub_x = ((touch_info.byte02.value_u8bit << 4) & 0xFF0)
@@ -1924,7 +1049,7 @@ static void zt_ts_fod_event_report(struct zt_ts_info *info, struct point_info to
 static bool ts_read_coord(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
-	int i;
+	int i, retry_cnt;
 	u16 status_data;
 	u16 pocket_data;
 
@@ -1963,31 +1088,54 @@ static bool ts_read_coord(struct zt_ts_info *info)
 
 	memset(info->touch_info, 0x0, sizeof(struct point_info) * MAX_SUPPORTED_FINGER_NUM);
 
-	if (read_data(info->client, ZT_POINT_STATUS_REG,
-				(u8 *)(&info->touch_info[0]), sizeof(struct point_info)) < 0) {
-		input_err(true, &client->dev, "Failed to read point info\n");
-		return false;
+	retry_cnt = 0;
+	while (retry_cnt < 10) {
+		if (read_data(info->client, ZT_POINT_STATUS_REG,
+					(u8 *)(&info->touch_info[0]), sizeof(struct point_info)) < 0) {
+			input_err(true, &client->dev, "Failed to read point info, retry_cnt = %d\n", ++retry_cnt);
+			continue;
+		} else {
+			break;
+		}
 	}
 
-	if (info->fod_enable && info->fod_with_finger_packet) {
-		memset(&info->touch_fod_info, 0x0, sizeof(struct point_info));
+	if (retry_cnt >= 10)
+		return false;
 
-		if (read_data(info->client, ZT_FOD_STATUS_REG,
-			(u8 *)(&info->touch_fod_info), sizeof(struct point_info)) < 0) {
-			input_err(true, &client->dev, "Failed to read Touch FOD info\n");
-			return false;
-		}
-
-		memset(info->fod_touch_vi_data, 0x0, info->fod_info_vi_data_len);
-
-		if (info->fod_info_vi_data_len > 0) {
-			if (read_data(info->client, ZT_VI_STATUS_REG,
-				info->fod_touch_vi_data, info->fod_info_vi_data_len) < 0) {
-				input_err(true, &client->dev, "Failed to read Touch VI Data\n");
+	if (info->fod_enable) {
+		if (!info->pdata->use_sponge) {
+			memset(&info->touch_fod_info, 0x0, sizeof(struct point_info));
+			retry_cnt = 0;
+			while (retry_cnt < 10) {
+				if (read_data(info->client, ZT_FOD_STATUS_REG,
+							(u8 *)(&info->touch_fod_info), sizeof(struct point_info)) < 0) {
+					input_err(true, &client->dev, "Failed to read Touch FOD info, retry_cnt = %d\n",
+							retry_cnt++);
+					continue;
+				} else {
+					break;
+				}
+			}
+			if (retry_cnt >= 10)
 				return false;
+
+			memset(info->fod_touch_vi_data, 0x0, info->fod_info_vi_data_len);
+			retry_cnt = 0;
+			if (info->fod_info_vi_data_len > 0) {
+				while (retry_cnt < 10) {
+					if (read_data(info->client, ZT_VI_STATUS_REG,
+								info->fod_touch_vi_data, info->fod_info_vi_data_len) < 0) {
+						input_err(true, &client->dev, "Failed to read FOD VI Data, retry_cnt = %d\n",
+								retry_cnt++);
+						continue;
+					} else {
+						break;
+					}
+				}
+				if (retry_cnt >= 10)
+					return false;
 			}
 		}
-
 		if (info->touch_fod_info.byte00.value.eid == GESTURE_EVENT
 				&& info->touch_fod_info.byte00.value.tid == FINGERPRINT)
 			zt_ts_fod_event_report(info, info->touch_fod_info);
@@ -1995,20 +1143,19 @@ static bool ts_read_coord(struct zt_ts_info *info)
 
 	if (info->touch_info[0].byte00.value.eid == COORDINATE_EVENT) {
 		info->touched_finger_num = info->touch_info[0].byte07.value.left_event;
-
-		if (info->zt7650m_enabled) {
-			if(info->touched_finger_num > (info->cap_info.multi_fingers-1)){
-				input_err(true, &client->dev, "Invalid touched_finger_num(%d)\n", info->touched_finger_num);
-				info->touched_finger_num = 0;
-			}
-		}
-
 		if (info->touched_finger_num > 0) {
-			if (read_data(info->client, ZT_POINT_STATUS_REG1, (u8 *)(&info->touch_info[1]),
-						(info->touched_finger_num)*sizeof(struct point_info)) < 0) {
-				input_err(true, &client->dev, "Failed to read touched point info\n");
-				return false;
+			retry_cnt = 0;
+			while(retry_cnt < 10) {
+				if (read_data(info->client, ZT_POINT_STATUS_REG1, (u8 *)(&info->touch_info[1]),
+							(info->touched_finger_num)*sizeof(struct point_info)) < 0) {
+					input_err(true, &client->dev, "Failed to read touched point info, retry_cnt = %d\n", ++retry_cnt);
+					continue;
+				} else {
+					break;
+				}
 			}
+			if (retry_cnt >= 10)
+				return false;
 		}
 	} else if (info->touch_info[0].byte00.value.eid == GESTURE_EVENT) {
 		if (info->touch_info[0].byte00.value.tid == SWIPE_UP) {
@@ -2023,7 +1170,7 @@ static bool ts_read_coord(struct zt_ts_info *info)
 			input_report_key(info->input_dev, KEY_BLACK_UI_GESTURE, 0);
 			input_sync(info->input_dev);
 		} else if (info->touch_info[0].byte00.value.tid == FINGERPRINT) {
-				zt_ts_fod_event_report(info, info->touch_info[0]);
+			zt_ts_fod_event_report(info, info->touch_info[0]);
 		} else if (info->touch_info[0].byte00.value.tid == SINGLE_TAP) {
 			if (info->singletap_enable) {
 				info->scrub_id = SPONGE_EVENT_TYPE_SINGLE_TAP;
@@ -2172,11 +1319,21 @@ static void ts_tmr_work(struct work_struct *work)
 		container_of(work, struct zt_ts_info, tmr_work);
 	struct i2c_client *client = info->client;
 
+#if defined(TSP_VERBOSE_DEBUG)
 	input_info(true, &client->dev, "%s++\n", __func__);
+#endif
+
+	if (!mutex_trylock(&info->work_lock)) {
+		input_err(true, &client->dev, "%s: Failed to occupy work lock\n", __func__);
+		esd_timer_start(CHECK_ESD_TIMER, info);
+
+		return;
+	}
 
 	if (info->work_state != NOTHING) {
 		input_info(true, &client->dev, "%s: Other process occupied (%d)\n",
 				__func__, info->work_state);
+		mutex_unlock(&info->work_lock);
 
 		return;
 	}
@@ -2184,13 +1341,14 @@ static void ts_tmr_work(struct work_struct *work)
 #ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
 	if (atomic_read(&info->secure_enabled) == SECURE_TOUCH_ENABLED) {
 		input_err(true, &client->dev, "%s: ignored, because touch is in secure mode\n", __func__);
+		mutex_unlock(&info->work_lock);
 		return;
 	}
 #endif
 
 	info->work_state = ESD_TIMER;
 
-	disable_irq_nosync(info->irq);
+	disable_irq(info->irq);
 	zt_power_control(info, POWER_OFF);
 	zt_power_control(info, POWER_ON_SEQUENCE);
 
@@ -2200,6 +1358,7 @@ static void ts_tmr_work(struct work_struct *work)
 
 	info->work_state = NOTHING;
 	enable_irq(info->irq);
+	mutex_unlock(&info->work_lock);
 #if defined(TSP_VERBOSE_DEBUG)
 	input_info(true, &client->dev, "%s--\n", __func__);
 #endif
@@ -2210,6 +1369,8 @@ fail_time_out_init:
 	esd_timer_start(CHECK_ESD_TIMER, info);
 	info->work_state = NOTHING;
 	enable_irq(info->irq);
+	mutex_unlock(&info->work_lock);
+
 	return;
 }
 #endif
@@ -2217,17 +1378,28 @@ fail_time_out_init:
 static bool zt_power_sequence(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
+	int retry = 0;
 	u16 chip_code;
 	u16 checksum;
+	int ret;
+	
+	input_err(true, &info->client->dev, "%s", __func__);
+
+	ret = write_cmd(client, 0x0000);
+	input_info(true, &client->dev, "%s: reset comamnd: %d\n", __func__, ret);
+	zt_delay(300);
 
 	if (read_data(client, ZT_CHECKSUM_RESULT, (u8 *)&checksum, 2) < 0) {
 		input_err(true, &client->dev, "%s: Failed to read checksum\n", __func__);
 		goto fail_power_sequence;
 	}
 
+	input_info(true, &client->dev, "%s: checksum: %04X\n", __func__, checksum);
+
 	if (checksum == CORRECT_CHECK_SUM)
 		return true;
 
+retry_power_sequence:
 	if (write_reg(client, VCMD_ENABLE, 0x0001) != I2C_SUCCESS) {
 		input_err(true, &client->dev, "%s: Failed to send power sequence(vendor cmd enable)\n", __func__);
 		goto fail_power_sequence;
@@ -2264,51 +1436,43 @@ static bool zt_power_sequence(struct zt_ts_info *info)
 	if (read_data(client, ZT_CHECKSUM_RESULT, (u8 *)&checksum, 2) < 0)
 		input_err(true, &client->dev, "%s: Failed to read checksum (retry)\n", __func__);
 
+	input_info(true, &client->dev, "%s: checksum:%X\n", __func__, checksum);
 	if (checksum == CORRECT_CHECK_SUM)
 		return true;
-	else
-		input_err(true, &client->dev, "%s: Failed to read checksum 0x%x\n", __func__, checksum);
 
 fail_power_sequence:
+	if (retry++ < 3) {
+		input_info(true, &client->dev, "retry = %d\n", retry);
+
+		zt_delay(CHIP_ON_DELAY);
+		goto retry_power_sequence;
+	}
+
 	return false;
 }
 
-static bool zt_power_control(struct zt_ts_info *info, u8 ctl)
+bool zt_power_control(struct zt_ts_info *info, u8 ctl)
 {
 	struct i2c_client *client = info->client;
+
 	int ret = 0;
 
 	input_info(true, &client->dev, "[TSP] %s, %d\n", __func__, ctl);
 
-	mutex_lock(&info->power_init);
-	if (ctl == POWER_OFF)
-		info->tsp_pwr_enabled = ctl;
-
 	ret = info->pdata->tsp_power(info, ctl);
-	if (ret) {
-		mutex_unlock(&info->power_init);
+	if (ret)
 		return false;
-	}
 
 	zt_pinctrl_configure(info, ctl);
 
 	if (ctl == POWER_ON_SEQUENCE) {
 		zt_delay(CHIP_ON_DELAY);
-		info->tsp_pwr_enabled = ctl;
-		input_info(true, &client->dev, "[TSP] %s, info->tsp_pwr_enabled %d\n", __func__, info->tsp_pwr_enabled);
-		ret =  zt_power_sequence(info);
-		mutex_unlock(&info->power_init);
-		return ret;
+		return zt_power_sequence(info);
 	} else if (ctl == POWER_OFF) {
 		zt_delay(CHIP_OFF_DELAY);
 	} else if (ctl == POWER_ON) {
 		zt_delay(CHIP_ON_DELAY);
-		info->tsp_pwr_enabled = ctl;
 	}
-
-	mutex_unlock(&info->power_init);
-
-	input_info(true, &client->dev, "[TSP] %s, info->tsp_pwr_enabled %d\n", __func__, info->tsp_pwr_enabled);
 
 	return true;
 }
@@ -2319,9 +1483,6 @@ int tsp_vbus_notification(struct notifier_block *nb,
 {
 	struct zt_ts_info *info = container_of(nb, struct zt_ts_info, vbus_nb);
 	vbus_status_t vbus_type = *(vbus_status_t *)data;
-	struct power_supply *psy_otg;
-	union power_supply_propval val;
-	int ret = 0;
 
 	input_info(true, &info->client->dev, "%s cmd=%lu, vbus_type=%d\n", __func__, cmd, vbus_type);
 
@@ -2336,23 +1497,6 @@ int tsp_vbus_notification(struct notifier_block *nb,
 		break;
 	default:
 		break;
-	}
-
-	psy_otg = power_supply_get_by_name("otg");
-	if (psy_otg) {
-		ret = psy_otg->desc->get_property(psy_otg, POWER_SUPPLY_PROP_ONLINE, &val);
-		if (ret) {
-			input_err(true, &info->client->dev, "%s: fail to set power_suppy ONLINE property(%d)\n",
-					__func__, ret);
-		} else {
-			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_OTG_MODE, val.intval);
-			input_info(true, &info->client->dev, "VBUS %s\n", val.intval ? "OTG" : "CHARGER");
-			if (val.intval) {
-				g_ta_connected = false;
-			}
-		}
-	} else {
-		input_err(true, &info->client->dev, "%s: Fail to get psy battery\n", __func__);
 	}
 
 #ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
@@ -2411,7 +1555,7 @@ static bool crc_check(struct zt_ts_info *info)
 		return false;
 }
 
-static bool ts_check_need_upgrade(struct zt_ts_info *info,
+bool ts_check_need_upgrade(struct zt_ts_info *info,
 		u16 cur_version, u16 cur_minor_version, u16 cur_reg_version, u16 cur_hw_id)
 {
 	u16	new_version;
@@ -2442,6 +1586,7 @@ static bool ts_check_need_upgrade(struct zt_ts_info *info,
 
 	if (info->pdata->bringup == 3) {
 		input_info(true, &info->client->dev, "%s: bringup 3, update when version is different\n", __func__);
+
 		if (cur_version == new_version
 				&& cur_minor_version == new_minor_version
 				&& cur_reg_version == new_reg_version)
@@ -2451,6 +1596,9 @@ static bool ts_check_need_upgrade(struct zt_ts_info *info,
 	} else if (info->pdata->bringup == 2) {
 		input_info(true, &info->client->dev, "%s: bringup 2, skip update\n", __func__);
 		return false;
+	} else if (info->pdata->bringup == 5) {
+		input_info(true, &info->client->dev, "%s: bringup 5, forced update\n", __func__);
+		return true;
 	}
 
 	if (cur_version > 0xFF)
@@ -2468,38 +1616,6 @@ static bool ts_check_need_upgrade(struct zt_ts_info *info,
 
 	return false;
 }
-
-#define TC_SECTOR_SZ		8
-#define TC_NVM_SECTOR_SZ	64
-#ifdef TCLM_CONCEPT
-#define TC_SECTOR_SZ_WRITE		8
-#define TC_SECTOR_SZ_READ		8
-#endif
-
-#define TSP_PAGE_SIZE_ZT7650M	128
-#define FUZING_UDELAY_ZT7650M 15000
-
-#if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650)
-#define TSP_PAGE_SIZE	1024
-#define FUZING_UDELAY 28000 
-#elif defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7554)
-#define TSP_PAGE_SIZE		128
-#define FUZING_UDELAY	8000
-#elif defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7548) || defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7538)
-#define TSP_PAGE_SIZE		64
-#define FUZING_UDELAY	8000
-#elif defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7532)
-#define TSP_PAGE_SIZE		64
-#define FUZING_UDELAY	30000
-#else
-#define TSP_PAGE_SIZE	1024
-#define FUZING_UDELAY 28000 
-#endif
-
-#define USB_POR_OFF_DELAY	1500
-#define USB_POR_ON_DELAY	1500
-
-#define ZT76XX_UPGRADE_INFO_SIZE 1024
 
 u32 ic_info_size, ic_info_checksum;
 u32 ic_core_size, ic_core_checksum;
@@ -2525,6 +1641,7 @@ static bool check_upgrade_method(struct zt_ts_info *info, const u8 *firmware_dat
 
 	struct i2c_client *client = info->client;
 
+	input_info(true, &client->dev, "%s ++\n", __func__);
 	if (write_reg(client, VCMD_ENABLE, 0x0001) != I2C_SUCCESS) {
 		input_err(true, &client->dev, "%s: check upgrade error (vcmd)\n", __func__);
 		return false;
@@ -2549,6 +1666,7 @@ static bool check_upgrade_method(struct zt_ts_info *info, const u8 *firmware_dat
 		input_err(true, &client->dev, "%s: check upgrade error (init flash)\n", __func__);
 		return false;
 	}
+	input_info(true, &client->dev, "%s 1\n", __func__);
 
 	for (flash_addr = 0; flash_addr < 0x80; flash_addr += nsectorsize) {
 		if (read_firmware_data(client, VCMD_UPGRADE_READ_FLASH,
@@ -2557,6 +1675,7 @@ static bool check_upgrade_method(struct zt_ts_info *info, const u8 *firmware_dat
 			return false;
 		}
 	}
+	input_info(true, &client->dev, "%s 2\n", __func__);
 
 	memcpy(ic_info.buff32, bindata, 0x80);	//copy data
 	memcpy(buff16, bindata, 0x80);			//copy data
@@ -2634,11 +1753,6 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 #if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650)
 	unsigned short int erase_info[2];
 #endif
-	// change erase/program time
-	u32	icNvmDelayRegister = 0x001E002C;
-	u32	icNvmDelayTime = 0x00004FC2;
-	u8 cData[8];
-
 	nmemsz = fw_info_size + fw_core_size + fw_cust_size + fw_regi_size;
 	if (nmemsz % nrdsectorsize > 0)
 		nmemsz = (nmemsz / nrdsectorsize) * nrdsectorsize + nrdsectorsize;
@@ -2651,36 +1765,8 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 		input_err(true, &client->dev, "%s: power sequence error (nvm init)\n", __func__);
 		return false;
 	}
+
 	zt_delay(5);
-
-	if (info->zt7650m_enabled) {
-		//====================================================
-		// change erase/program time
-
-		// set default OSC Freq - 44Mhz
-		if (write_reg(client, VCMD_OSC_FREQ_SEL , 128) != I2C_SUCCESS) {
-			input_err(true, &client->dev, "%s: fail to write VCMD_OSC_FREQ_SEL\n", __func__);
-			return false;
-		}
-		zt_delay(5);
-
-		// address : Talpgm - 4.5msec
-		cData[0] = (icNvmDelayRegister) & 0xFF;
-		cData[1] = (icNvmDelayRegister >> 8) & 0xFF;
-		cData[2] = (icNvmDelayRegister >> 16) & 0xFF;
-		cData[3] = (icNvmDelayRegister >> 24) & 0xFF;
-		// data
-		cData[4] = (icNvmDelayTime) & 0xFF;
-		cData[5] = (icNvmDelayTime >> 8) & 0xFF;
-		cData[6] = (icNvmDelayTime >> 16) & 0xFF;
-		cData[7] = (icNvmDelayTime >> 24) & 0xFF;
-
-		if (write_data(client, VCMD_REG_WRITE, (u8 *)&cData[0], 8) < 0) {
-			input_err(true, &client->dev, "%s: fail to change erase/program time\n", __func__);
-			return false;
-		}
-		zt_delay(5);
-	}
 
 	input_info(true, &client->dev, "%s: init flash\n", __func__);
 
@@ -2738,7 +1824,7 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 	zt_delay(1);
 
 	for (flash_addr = 0; flash_addr < nmemsz; ) {
-		for (i = 0; i < info->tsp_page_size/TC_SECTOR_SZ; i++) {
+		for (i = 0; i < TSP_PAGE_SIZE/TC_SECTOR_SZ; i++) {
 			if (write_data(client,
 						VCMD_UPGRADE_WRITE_FLASH,
 						(u8 *)&firmware_data[flash_addr],TC_SECTOR_SZ) < 0) {
@@ -2749,7 +1835,7 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 			usleep_range(100, 100);
 		}
 
-		usleep_range(info->fuzing_udelay, info->fuzing_udelay); /*for fuzing delay*/
+		usleep_range(FUZING_UDELAY, FUZING_UDELAY); /*for fuzing delay*/
 	}
 
 	input_err(true, &client->dev, "%s: [UPGRADE] UPGRADE END. VERIFY START.\n", __func__);	//[DEBUG]
@@ -2791,7 +1877,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 	if (nmemsz % nrdsectorsize > 0)
 		nmemsz = (nmemsz / nrdsectorsize) * nrdsectorsize + nrdsectorsize;
 
-	erase_start_page_num = (fw_info_size + fw_core_size) / info->tsp_page_size;
+	erase_start_page_num = (fw_info_size + fw_core_size) / TSP_PAGE_SIZE;
 
 	if (write_reg(client, VCMD_NVM_INIT, 0x0001) != I2C_SUCCESS) {
 		input_err(true, &client->dev, "%s: power sequence error (nvm init)\n", __func__);
@@ -2824,7 +1910,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 	erase_info[1] = 0x0000;	/* Page num. */
 	write_data(client, VCMD_UPGRADE_BLOCK_ERASE , (u8 *)&erase_info[0] , 4);
 
-	for (i = erase_start_page_num; i < nmemsz/info->tsp_page_size; i++) {
+	for (i = erase_start_page_num; i < nmemsz/TSP_PAGE_SIZE; i++) {
 		zt_delay(50);
 		erase_info[0] = 0x0000;
 		erase_info[1] = i;	/* Page num.*/
@@ -2853,7 +1939,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 #endif
 
 	for (i = 0; i < fw_info_size; ) {
-		for (idx = 0; idx < info->tsp_page_size / nsectorsize; idx++) {
+		for (idx = 0; idx < TSP_PAGE_SIZE / nsectorsize; idx++) {
 			if (write_data(client, VCMD_UPGRADE_WRITE_FLASH, (char *)&firmware_data[i], nsectorsize) != 0) {
 				input_err(true, &client->dev, "%s: failed to write flash\n", __func__);
 				return false;
@@ -2862,10 +1948,10 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 			usleep_range(100, 100);
 		}
 
-		usleep_range(info->fuzing_udelay, info->fuzing_udelay); /*for fuzing delay*/
+		usleep_range(FUZING_UDELAY, FUZING_UDELAY); /*for fuzing delay*/
 	}
 
-#if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650) || defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650M)
+#if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650)
 	if (write_reg(client, VCMD_UPGRADE_START_PAGE , erase_start_page_num) != I2C_SUCCESS) {
 		input_err(true, &client->dev, "%s: failed to start addr. (erase end)\n", __func__);
 		return false;
@@ -2874,8 +1960,8 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 	zt_delay(5);
 #endif
 
-	for (i = info->tsp_page_size * erase_start_page_num; i < nmemsz; ) {
-		for (idx = 0; idx < info->tsp_page_size  / nsectorsize; idx++) {	//npagesize = 1024 // nsectorsize : 8
+	for (i = TSP_PAGE_SIZE * erase_start_page_num; i < nmemsz; ) {
+		for (idx = 0; idx < TSP_PAGE_SIZE  / nsectorsize; idx++) {	//npagesize = 1024 // nsectorsize : 8
 			if (write_data(client, VCMD_UPGRADE_WRITE_FLASH, (char *)&firmware_data[i], nsectorsize) != 0) {
 				input_err(true, &client->dev, "%s: failed to write flash\n", __func__);
 				return false;
@@ -2884,7 +1970,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 			usleep_range(100, 100);
 		}
 
-		usleep_range(info->fuzing_udelay, info->fuzing_udelay); /*for fuzing delay*/
+		usleep_range(FUZING_UDELAY, FUZING_UDELAY); /*for fuzing delay*/
 	}
 
 	input_info(true, &client->dev, "%s: [UPGRADE] PARTIAL UPGRADE END. VERIFY START.\n", __func__);
@@ -2964,7 +2050,7 @@ retry_upgrade:
 	else
 		size = info->cap_info.ic_fw_size;
 
-	input_info(true, &client->dev, "f/w size = 0x%x Page_sz = %d\n", size, info->tsp_page_size);
+	input_info(true, &client->dev, "f/w size = 0x%x Page_sz = %d\n", size, TSP_PAGE_SIZE);
 	usleep_range(10, 10);
 
 	/////////////////////////////////////////////////////////////////////////////////////////
@@ -2996,7 +2082,7 @@ fail_upgrade:
 	return false;
 }
 
-static bool ts_hw_calibration(struct zt_ts_info *info)
+bool ts_hw_calibration(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
 	u16	chip_eeprom_info;
@@ -3072,7 +2158,7 @@ static bool ts_hw_calibration(struct zt_ts_info *info)
 	return true;
 }
 
-static int ic_version_check(struct zt_ts_info *info)
+int ic_version_check(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
 	struct capa_info *cap = &(info->cap_info);
@@ -3209,10 +2295,9 @@ fw_request_fail:
 static bool init_touch(struct zt_ts_info *info)
 {
 	struct zt_ts_platform_data *pdata = info->pdata;
-#if ESD_TIMER_INTERVAL
 	u16 reg_val = 0;
-#endif
 	u8 data[6] = {0};
+	int ret;
 
 	/* get x,y data */
 	read_data(info->client, ZT_TOTAL_NUMBER_OF_Y, data, 4);
@@ -3227,6 +2312,18 @@ static bool init_touch(struct zt_ts_info *info)
 
 	input_info(true, &info->client->dev, "node x %d, y %d  resolution x %d, y %d\n",
 			info->cap_info.x_node_num, info->cap_info.y_node_num, info->cap_info.MaxX, info->cap_info.MaxY	);
+
+	/* get fod information */
+	ret = read_data(info->client, REG_FOD_MODE_VI_DATA_CH, info->fod_info_vi_trx, 2);
+	if (ret < 0)
+		input_err(true, &info->client->dev, "%s: fail fod channel info.\n", __func__);
+
+	ret = read_data(info->client, REG_FOD_MODE_VI_DATA_LEN, (u8 *)&info->fod_info_vi_data_len, 2);
+	if (ret < 0)
+		input_err(true, &info->client->dev, "%s: fail fod data len.\n", __func__);
+
+	input_info(true, &info->client->dev, "%s: fod info %d,%d,%d\n", __func__,
+			info->fod_info_vi_trx[1], info->fod_info_vi_trx[0], info->fod_info_vi_data_len);
 
 #if ESD_TIMER_INTERVAL
 	if (write_reg(info->client, ZT_PERIODICAL_INTERRUPT_INTERVAL,
@@ -3246,33 +2343,39 @@ fail_init:
 	return false;
 }
 
-static int zt_set_fod_rect(struct zt_ts_info *info)
+int zt_set_fod_rect(struct zt_ts_info *info)
 {
-	int i, ret;
+	int i, ret = 0;
 	u8 data[8];
 	u32 sum = 0;
 
-	for (i = 0; i < 4; i++) {
-		data[i * 2] = info->fod_rect[i] & 0xFF;
-		data[i * 2 + 1] = (info->fod_rect[i] >> 8) & 0xFF;
-		sum += info->fod_rect[i];
-	}
+	if (info->pdata->use_sponge) {
+		for (i = 0; i < 4; i++) {
+			data[i * 2] = info->fod_rect[i] & 0xFF;
+			data[i * 2 + 1] = (info->fod_rect[i] >> 8) & 0xFF;
+			sum += info->fod_rect[i];
+		}
 
-	if (!sum) /* no data */
-		return 0;
+		if (!sum) /* no data */
+			return 0;
+
+		ret = ts_write_to_sponge(info, ZT_SPONGE_FOD_RECT, data, sizeof(data));
+		if (ret < 0)
+			input_err(true, &info->client->dev, "%s: failed. ret: %d\n", __func__, ret);
+	} else {
+		write_reg(info->client, REG_FOD_AREA_STR_X, info->fod_rect[0]);
+		write_reg(info->client, REG_FOD_AREA_STR_Y, info->fod_rect[1]);
+		write_reg(info->client, REG_FOD_AREA_END_X, info->fod_rect[2]);
+		write_reg(info->client, REG_FOD_AREA_END_Y, info->fod_rect[3]);
+	}
 
 	input_info(true, &info->client->dev, "%s: %u,%u,%u,%u\n",
 			__func__, info->fod_rect[0], info->fod_rect[1],
 			info->fod_rect[2], info->fod_rect[3]);
-
-	ret = ts_write_to_sponge(info, ZT_SPONGE_FOD_RECT, data, sizeof(data));
-	if (ret < 0)
-		input_err(true, &info->client->dev, "%s: failed. ret: %d\n", __func__, ret);
-
 	return ret;
 }
 
-static int zt_set_aod_rect(struct zt_ts_info *info)
+int zt_set_aod_rect(struct zt_ts_info *info)
 {
 	u8 data[8] = {0};
 	int i;
@@ -3290,9 +2393,10 @@ static int zt_set_aod_rect(struct zt_ts_info *info)
 	return ret;
 }
 
-static bool mini_init_touch(struct zt_ts_info *info)
+bool mini_init_touch(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
+	struct zt_ts_platform_data *pdata = info->pdata;
 	int i;
 
 	if (write_cmd(client, ZT_SWRESET_CMD) != I2C_SUCCESS) {
@@ -3330,7 +2434,20 @@ static bool mini_init_touch(struct zt_ts_info *info)
 #endif
 #endif
 
-	ts_write_to_sponge(info, ZT_SPONGE_LP_FEATURE, &info->lpm_mode, 2);
+	if (info->pdata->use_sponge) {
+		ts_write_to_sponge(info, ZT_SPONGE_LP_FEATURE, &info->lpm_mode, 2);
+	} else {
+		if (pdata->support_aod && !pdata->support_aot) {
+			write_reg(info->client, ZT_SET_AOD_W_REG, 0);
+			write_reg(info->client, ZT_SET_AOD_H_REG, 0);
+			write_reg(info->client, ZT_SET_AOD_X_REG, 0);
+			write_reg(info->client, ZT_SET_AOD_Y_REG, 0);
+		}
+
+		if (write_reg(info->client, ZT_LPM_MODE_REG, info->lpm_mode) != I2C_SUCCESS)
+			input_info(true, &info->client->dev, "%s, fail lpm mode set\n", __func__);
+
+	}
 	zt_set_fod_rect(info);
 
 	if (info->sleep_mode) {
@@ -3339,8 +2456,6 @@ static bool mini_init_touch(struct zt_ts_info *info)
 #endif
 		write_cmd(info->client, ZT_SLEEP_CMD);
 		input_info(true, &info->client->dev, "%s, sleep mode\n", __func__);
-
-		zt_set_aod_rect(info);
 	} else {
 		zt_set_grip_type(info, ONLY_EDGE_HANDLER);
 	}
@@ -3353,7 +2468,7 @@ fail_mini_init:
 	return false;
 }
 
-static void clear_report_data(struct zt_ts_info *info)
+void clear_report_data(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
 	int i;
@@ -3412,9 +2527,6 @@ static void clear_report_data(struct zt_ts_info *info)
 	info->finger_cnt1 = 0;
 	info->check_multi = 0;
 }
-
-#define	PALM_REPORT_WIDTH	200
-#define	PALM_REJECT_WIDTH	255
 
 #ifdef CONFIG_TRUSTONIC_TRUSTED_UI
 void trustedui_mode_on(void) {
@@ -3526,16 +2638,23 @@ static irqreturn_t zt_touch_work(int irq, void *data)
 		goto out;
 	}
 
+	info->work_state = NORMAL;
+
 	if (ts_read_coord(info) == false) { /* maybe desirable reset */
 		input_err(true, &client->dev, "%s: Failed to read info coord\n", __func__);
+		zt_power_control(info, POWER_OFF);
+		zt_power_control(info, POWER_ON_SEQUENCE);
+
+		clear_report_data(info);
+		mini_init_touch(info);
+
 		goto out;
 	}
 
-	info->work_state = NORMAL;
-	reported = false;
-
-	if (info->touch_info[0].byte00.value.eid == CUSTOM_EVENT || info->touch_info[0].byte00.value.eid == GESTURE_EVENT)
+	if (info->touch_info[0].byte00.value.eid == CUSTOM_EVENT)
 		goto out;
+
+	reported = false;
 
 	for (i = 0; i < info->cap_info.multi_fingers; i++) {
 		info->old_coord[i] = info->cur_coord[i];
@@ -3754,11 +2873,10 @@ out:
 	return IRQ_HANDLED;
 }
 
-#ifdef CONFIG_INPUT_ENABLED
-static int  zt_ts_open(struct input_dev *dev)
+static int zt_ts_open(struct input_dev *dev)
 {
 	struct zt_ts_info *info = misc_info;
-	int ret = 0;
+	u8 prev_work_state;
 
 	if (info == NULL)
 		return 0;
@@ -3787,13 +2905,15 @@ static int  zt_ts_open(struct input_dev *dev)
 
 	if (info->sleep_mode) {
 		mutex_lock(&info->work_lock);
+		prev_work_state = info->work_state;
 		info->work_state = SLEEP_MODE_OUT;
-		info->sleep_mode = 0;
-		input_info(true, &info->client->dev, "%s, wake up\n", __func__);
 
+		input_info(true, &info->client->dev, "%s, wake up\n", __func__);
 		write_cmd(info->client, ZT_WAKEUP_CMD);
+		info->sleep_mode = 0;
+
 		write_reg(info->client, ZT_OPTIONAL_SETTING, info->m_optional_mode.optional_mode);
-		info->work_state = NOTHING;
+		info->work_state = prev_work_state;
 		mutex_unlock(&info->work_lock);
 
 #if ESD_TIMER_INTERVAL
@@ -3811,11 +2931,7 @@ static int  zt_ts_open(struct input_dev *dev)
 			return 0;
 		}
 
-		ret = zt_power_control(info, POWER_ON_SEQUENCE);
-		if (ret == false) {
-			zt_power_control(info, POWER_OFF);
-			zt_power_control(info, POWER_ON_SEQUENCE);
-		}
+		zt_power_control(info, POWER_ON_SEQUENCE);
 
 		crc_check(info);
 
@@ -3911,27 +3027,47 @@ static void zt_ts_close(struct input_dev *dev)
 #endif
 		ts_set_utc_sponge(info);
 
-		if (info->prox_power_off && info->aot_enable)
-			zinitix_bit_clr(info->lpm_mode, ZT_SPONGE_MODE_DOUBLETAP_WAKEUP);
+		if (info->pdata->use_sponge) {
+			if (info->prox_power_off && info->aot_enable)
+				zinitix_bit_clr(info->lpm_mode, ZT_SPONGE_MODE_DOUBLETAP_WAKEUP);
 
-		input_info(true, &info->client->dev,
-				"%s: write lpm_mode 0x%02x (spay:%d, aod:%d, singletap:%d, aot:%d, fod:%d, fod_lp:%d)\n",
-				__func__, info->lpm_mode,
-				(info->lpm_mode & (1 << ZT_SPONGE_MODE_SPAY)) ? 1 : 0,
-				(info->lpm_mode & (1 << ZT_SPONGE_MODE_AOD)) ? 1 : 0,
-				(info->lpm_mode & (1 << ZT_SPONGE_MODE_SINGLETAP)) ? 1 : 0,
-				(info->lpm_mode & (1 << ZT_SPONGE_MODE_DOUBLETAP_WAKEUP)) ? 1 : 0,
-				info->fod_enable, info->fod_lp_mode);
+			input_info(true, &info->client->dev,
+					"%s: write lpm_mode 0x%02x (spay:%d, aod:%d, singletap:%d, aot:%d, fod:%d, fod_lp:%d)\n",
+					__func__, info->lpm_mode,
+					(info->lpm_mode & (1 << ZT_SPONGE_MODE_SPAY)) ? 1 : 0,
+					(info->lpm_mode & (1 << ZT_SPONGE_MODE_AOD)) ? 1 : 0,
+					(info->lpm_mode & (1 << ZT_SPONGE_MODE_SINGLETAP)) ? 1 : 0,
+					(info->lpm_mode & (1 << ZT_SPONGE_MODE_DOUBLETAP_WAKEUP)) ? 1 : 0,
+					info->fod_enable, info->fod_lp_mode);
 
-		ts_write_to_sponge(info, ZT_SPONGE_LP_FEATURE, &info->lpm_mode, 2);
+			ts_write_to_sponge(info, ZT_SPONGE_LP_FEATURE, &info->lpm_mode, 2);
+		} else {
+			if (info->prox_power_off && info->aot_enable)
+				zinitix_bit_clr(info->lpm_mode, BIT_EVENT_AOT);
+
+			input_info(true, &info->client->dev,
+					"%s: write lpm_mode 0x%02x (spay:%d, aod:%d, singletap:%d, aot:%d, fod:%d, fod_lp:%d)\n",
+					__func__, info->lpm_mode,
+					(info->lpm_mode & (1 << BIT_EVENT_SPAY)) ? 1 : 0,
+					(info->lpm_mode & (1 << BIT_EVENT_AOD)) ? 1 : 0,
+					(info->lpm_mode & (1 << BIT_EVENT_SINGLE_TAP)) ? 1 : 0,
+					(info->lpm_mode & (1 << BIT_EVENT_AOT)) ? 1 : 0,
+					info->fod_enable, info->fod_lp_mode);
+
+			if (write_reg(info->client, ZT_LPM_MODE_REG, info->lpm_mode) != I2C_SUCCESS)
+				input_info(true, &info->client->dev, "%s, fail lpm mode set\n", __func__);
+		}
 		zt_set_fod_rect(info);
 
 		write_cmd(info->client, ZT_SLEEP_CMD);
 		info->sleep_mode = 1;
-
-		if (info->aot_enable)
-			zinitix_bit_set(info->lpm_mode, ZT_SPONGE_MODE_DOUBLETAP_WAKEUP);
-
+		if (info->pdata->use_sponge) {
+			if (info->prox_power_off && info->aot_enable)
+				zinitix_bit_set(info->lpm_mode, ZT_SPONGE_MODE_DOUBLETAP_WAKEUP);
+		} else {
+			if (info->prox_power_off && info->aot_enable)
+				zinitix_bit_set(info->lpm_mode, BIT_EVENT_AOT);
+		}
 		/* clear garbage data */
 		for (i = 0; i < 2; i++) {
 			zt_delay(10);
@@ -3971,9 +3107,8 @@ static void zt_ts_close(struct input_dev *dev)
 	mutex_unlock(&info->work_lock);
 	return;
 }
-#endif	/* CONFIG_INPUT_ENABLED */
 
-static int ts_set_touchmode(u16 value)
+int ts_set_touchmode(u16 value)
 {
 	int i, ret = 1;
 	int retry_cnt = 0;
@@ -4054,7 +3189,7 @@ out:
 	return ret;
 }
 
-static int ts_upgrade_sequence(struct zt_ts_info *info, const u8 *firmware_data, int restore_cal)
+int ts_upgrade_sequence(struct zt_ts_info *info, const u8 *firmware_data, int restore_cal)
 {
 	int ret = 0;
 	disable_irq(info->irq);
@@ -4081,8 +3216,7 @@ static int ts_upgrade_sequence(struct zt_ts_info *info, const u8 *firmware_data,
 		ret = sec_execute_tclm_package(info->tdata, 0);
 		if (ret < 0) {
 			input_err(true, &info->client->dev, "%s: sec_execute_tclm_package fail\n", __func__);
-			ret = -EIO;
-			goto out;
+			return -EIO;
 		}
 	}
 #else
@@ -4111,473 +3245,8 @@ out:
 	return ret;
 }
 
-static void fw_update(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct zt_ts_platform_data *pdata = info->pdata;
-	struct i2c_client *client = info->client;
-	const u8 *buff = 0;
-	mm_segment_t old_fs = {0};
-	struct file *fp = NULL;
-	long fsize = 0, nread = 0;
-	char fw_path[MAX_FW_PATH+1];
-	char result[16] = {0};
-	const struct firmware *tsp_fw = NULL;
-	unsigned char *fw_data = NULL;
-	int restore_cal;
-	int ret;
-	u8 update_type = 0;
 
-	sec_cmd_set_default_result(sec);
 
-	switch (sec->cmd_param[0]) {
-	case BUILT_IN:
-		update_type = TSP_TYPE_BUILTIN_FW;
-		break;
-	case UMS:
-#ifdef CONFIG_SAMSUNG_PRODUCT_SHIP
-		update_type = TSP_TYPE_EXTERNAL_FW_SIGNED;
-#else
-		update_type = TSP_TYPE_EXTERNAL_FW;
-#endif
-		break;
-	case SPU:
-		update_type = TSP_TYPE_SPU_FW_SIGNED;
-		break;
-	default:
-		goto fw_update_out;
-	}
-
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-
-	if (update_type == TSP_TYPE_BUILTIN_FW) {
-		/* firmware update builtin binary */
-		snprintf(fw_path, MAX_FW_PATH, "%s", pdata->firmware_name);
-
-		ret = request_firmware(&tsp_fw, fw_path, &(client->dev));
-		if (ret) {
-			input_info(true, &client->dev,
-					"%s: Firmware image %s not available\n", __func__,
-					fw_path);
-			if (tsp_fw)
-				release_firmware(tsp_fw);
-
-			goto fw_update_out;
-		} else {
-			fw_data = (unsigned char *)tsp_fw->data;
-		}
-
-#ifdef TCLM_CONCEPT
-		sec_tclm_root_of_cal(info->tdata, CALPOSITION_TESTMODE);
-		restore_cal = 1;
-#endif
-		ret = ts_upgrade_sequence(info, (u8*)fw_data, restore_cal);
-		release_firmware(tsp_fw);
-		if (ret < 0)
-			goto fw_update_out;
-
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	} else {
-		/* firmware update ums or spu */
-		if (update_type == TSP_TYPE_EXTERNAL_FW)
-			snprintf(fw_path, MAX_FW_PATH, TSP_PATH_EXTERNAL_FW);
-		else if (update_type == TSP_TYPE_EXTERNAL_FW_SIGNED)
-			snprintf(fw_path, MAX_FW_PATH, TSP_PATH_EXTERNAL_FW_SIGNED);
-		else if (update_type == TSP_TYPE_SPU_FW_SIGNED)
-			snprintf(fw_path, MAX_FW_PATH, TSP_PATH_SPU_FW_SIGNED);
-		else
-			goto fw_update_out;
-
-		old_fs = get_fs();
-		set_fs(get_ds());
-
-		fp = filp_open(fw_path, O_RDONLY, 0);
-		if (IS_ERR(fp)) {
-			input_err(true, &client->dev, "file %s open error\n", fw_path);
-			set_fs(old_fs);
-			goto fw_update_out;
-		}
-
-		fsize = fp->f_path.dentry->d_inode->i_size;
-
-		buff = vzalloc(fsize);
-		if (!buff) {
-			input_err(true, &client->dev, "%s: failed to alloc buffer for fw\n", __func__);
-			filp_close(fp, NULL);
-			set_fs(old_fs);
-			goto fw_update_out;
-		}
-
-		nread = vfs_read(fp, (char __user *)buff, fsize, &fp->f_pos);
-		if (nread != fsize) {
-			filp_close(fp, NULL);
-			set_fs(old_fs);
-			goto fw_update_out;
-		}
-
-		info->cap_info.ic_fw_size = (buff[0x69] << 16) | (buff[0x6A] << 8) | buff[0x6B]; //total size
-		/* signed firmware is not equal with fw.buf_size: add tag and signature */
-		if (update_type == TSP_TYPE_EXTERNAL_FW) {
-			if (fsize != info->cap_info.ic_fw_size) {
-				input_err(true, &client->dev, "%s: invalid fw size!!\n", __func__);
-				input_info(true, &client->dev, "f/w size = %ld ic_fw_size = %d \n", fsize, info->cap_info.ic_fw_size);
-				filp_close(fp, NULL);
-				set_fs(old_fs);
-				goto fw_update_out;
-			}
-		} else {
-			input_info(true, &client->dev, "%s: signed firmware\n", __func__);
-		}
-
-		filp_close(fp, current->files);
-		set_fs(old_fs);
-		input_info(true, &client->dev, "%s: ums fw is loaded!!\n", __func__);
-
-#ifdef SPU_FW_SIGNED
-		info->fw_data = (unsigned char *)buff;
-		if (!(ts_check_need_upgrade(info, info->cap_info.fw_version, info->cap_info.fw_minor_version,
-						info->cap_info.reg_data_version, info->cap_info.hw_id)) &&
-				(update_type == TSP_TYPE_SPU_FW_SIGNED)) {
-			input_info(true, &client->dev, "%s: skip ffu update\n", __func__);
-			goto fw_update_out;
-		}
-
-		if (update_type == TSP_TYPE_EXTERNAL_FW_SIGNED || update_type == TSP_TYPE_SPU_FW_SIGNED) {
-			int ori_size;
-			int spu_ret;
-
-			ori_size = fsize - SPU_METADATA_SIZE(TSP);
-
-			spu_ret = spu_firmware_signature_verify("TSP", buff, fsize);
-			if (ori_size != spu_ret) {
-				input_err(true, &client->dev, "%s: signature verify failed, ori:%d, fsize:%ld\n",
-						__func__, ori_size, fsize);
-
-				goto fw_update_out;
-			}
-		}
-#endif
-
-#ifdef TCLM_CONCEPT
-		sec_tclm_root_of_cal(info->tdata, CALPOSITION_TESTMODE);
-		restore_cal = 1;
-#endif
-		ret = ts_upgrade_sequence(info, (u8*)buff, restore_cal);
-		if (ret < 0)
-			goto fw_update_out;
-
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	}
-
-fw_update_out:
-#ifdef TCLM_CONCEPT
-	sec_tclm_root_of_cal(info->tdata, CALPOSITION_NONE);
-#endif
-	if (!buff)
-		kfree(buff);
-
-	if (sec->cmd_state == SEC_CMD_STATUS_OK)
-		snprintf(result, sizeof(result), "OK");
-	else
-		snprintf(result, sizeof(result), "NG");
-
-	sec_cmd_set_cmd_result(sec, result, strnlen(result, sizeof(result)));
-	return;
-}
-
-static void get_fw_ver_bin(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct zt_ts_platform_data *pdata = info->pdata;
-	struct i2c_client *client = info->client;
-	const struct firmware *tsp_fw = NULL;
-	unsigned char *fw_data = NULL;
-	char fw_path[MAX_FW_PATH];
-	char buff[16] = { 0 };
-	u16 fw_version, fw_minor_version, reg_version, hw_id, ic_revision;
-	u32 version;
-	int ret;
-
-	snprintf(fw_path, MAX_FW_PATH, "%s", pdata->firmware_name);
-
-	ret = request_firmware(&tsp_fw, fw_path, &(client->dev));
-	if (ret) {
-		input_info(true, &client->dev,
-				"%s: Firmware image %s not available\n", __func__,
-				fw_path);
-		goto fw_request_fail;
-	} else {
-		fw_data = (unsigned char *)tsp_fw->data;
-	}
-	sec_cmd_set_default_result(sec);
-
-	/* To Do */
-	/* modify m_firmware_data */
-	hw_id = (u16)(fw_data[48] | (fw_data[49] << 8));
-	fw_version = (u16)(fw_data[52] | (fw_data[53] << 8));
-	fw_minor_version = (u16)(fw_data[56] | (fw_data[57] << 8));
-	reg_version = (u16)(fw_data[60] | (fw_data[61] << 8));
-
-	ic_revision = (u16)(fw_data[68] | (fw_data[69] << 8));
-	version = (u32)((u32)(ic_revision & 0xff) << 24)
-		| ((fw_minor_version & 0xff) << 16)
-		| ((hw_id & 0xff) << 8) | (reg_version & 0xff);
-
-	snprintf(buff, sizeof(buff), "ZI%08X", version);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "FW_VER_BIN");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-fw_request_fail:
-	if (tsp_fw)
-		release_firmware(tsp_fw);
-	return;
-}
-
-static void get_fw_ver_ic(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[16] = { 0 };
-	char model[16] = { 0 };
-	u16 fw_version, fw_minor_version, reg_version, hw_id, vendor_id, ic_revision;
-	u32 version, length;
-	int ret;
-
-	sec_cmd_set_default_result(sec);
-
-	zt_ts_esd_timer_stop(info);
-
-	mutex_lock(&info->work_lock);
-
-	ret = ic_version_check(info);
-	mutex_unlock(&info->work_lock);
-	if (ret < 0) {
-		input_info(true, &client->dev, "%s: version check error\n", __func__);
-		return;
-	}
-
-	zt_ts_esd_timer_start(info);
-
-	fw_version = info->cap_info.fw_version;
-	fw_minor_version = info->cap_info.fw_minor_version;
-	reg_version = info->cap_info.reg_data_version;
-	hw_id = info->cap_info.hw_id;
-	ic_revision=  info->cap_info.ic_revision;
-
-	vendor_id = ntohs(info->cap_info.vendor_id);
-	version = (u32)((u32)(ic_revision & 0xff) << 24)
-		| ((fw_minor_version & 0xff) << 16)
-		| ((hw_id & 0xff) << 8) | (reg_version & 0xff);
-
-	length = sizeof(vendor_id);
-	snprintf(buff, length + 1, "%s", (u8 *)&vendor_id);
-	snprintf(buff + length, sizeof(buff) - length, "%08X", version);
-	snprintf(model, length + 1, "%s", (u8 *)&vendor_id);
-	snprintf(model + length, sizeof(model) - length, "%04X", version >> 16);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING) {
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "FW_VER_IC");
-		sec_cmd_set_cmd_result_all(sec, model, strnlen(model, sizeof(model)), "FW_MODEL");
-	}
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void get_checksum_data(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[16] = { 0 };
-	u16 checksum;
-
-	sec_cmd_set_default_result(sec);
-
-	read_data(client, ZT_CHECKSUM, (u8 *)&checksum, 2);
-
-	snprintf(buff, sizeof(buff), "0x%X", checksum);
-	input_info(true, &client->dev, "%s %d %x\n",__func__,checksum,checksum);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void get_threshold(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[20] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	read_data(client, ZT_THRESHOLD, (u8 *)&info->cap_info.threshold, 2);
-
-	snprintf(buff, sizeof(buff), "%d", info->cap_info.threshold);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void get_module_vendor(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	char buff[16] = {0};
-
-	sec_cmd_set_default_result(sec);
-
-	snprintf(buff, sizeof(buff),  "%s", tostring(NA));
-	sec->cmd_state = SEC_CMD_STATUS_NOT_APPLICABLE;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-}
-
-
-#define ZT_VENDOR_NAME "ZINITIX"
-
-static void get_chip_vendor(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[16] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	snprintf(buff, sizeof(buff), "%s", ZT_VENDOR_NAME);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "IC_VENDOR");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-#define ZT_CHIP_NAME "ZT"
-
-static void get_chip_name(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct zt_ts_platform_data *pdata = info->pdata;
-	struct i2c_client *client = info->client;
-	const char *name_buff;
-	char buff[16] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (pdata->chip_name)
-		name_buff = pdata->chip_name;
-	else
-		name_buff = ZT_CHIP_NAME;
-
-	snprintf(buff, sizeof(buff), "%s", name_buff);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "IC_NAME");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void get_x_num(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[16] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	read_data(client, ZT_TOTAL_NUMBER_OF_X, (u8 *)&info->cap_info.x_node_num, 2);
-
-	snprintf(buff, sizeof(buff), "%u", info->cap_info.x_node_num);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void get_y_num(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[16] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	read_data(client, ZT_TOTAL_NUMBER_OF_Y, (u8 *)&info->cap_info.y_node_num, 2);
-
-	snprintf(buff, sizeof(buff), "%u", info->cap_info.y_node_num);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void not_support_cmd(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	snprintf(buff, sizeof(buff), "%s", "NA");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_NOT_APPLICABLE;
-
-	sec_cmd_set_cmd_exit(sec);
-
-	input_info(true, &client->dev, "%s: \"%s(%d)\"\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-#define REG_CHANNEL_TEST_RESULT				0x0296
-#define TEST_CHANNEL_OPEN				0x0D
-#define TEST_PATTERN_OPEN				0x04
-#define TEST_SHORT					0x08
-#define TEST_PASS					0xFF
 
 static bool get_channel_test_result(struct zt_ts_info *info, int skip_cnt)
 {
@@ -4632,7 +3301,7 @@ static bool get_channel_test_result(struct zt_ts_info *info, int skip_cnt)
 	return true;
 }
 
-static void run_test_open_short(struct zt_ts_info *info)
+void run_test_open_short(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
 	struct tsp_raw_data *raw_data = info->raw_data;
@@ -4661,7 +3330,7 @@ static void run_test_open_short(struct zt_ts_info *info)
 	zt_ts_esd_timer_start(info);
 }
 
-static void check_trx_channel_test(struct zt_ts_info *info, char *buf)
+void check_trx_channel_test(struct zt_ts_info *info, char *buf)
 {
 	struct tsp_raw_data *raw_data = info->raw_data;
 	u8 temp[10];
@@ -4689,985 +3358,7 @@ static void check_trx_channel_test(struct zt_ts_info *info, char *buf)
 	}
 }
 
-static void run_trx_short_test(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u8 temp[10];
-	char test[32];
-
-	sec_cmd_set_default_result(sec);
-
-	if (info->tsp_pwr_enabled == POWER_OFF) {
-		input_err(true, &info->client->dev, "%s: IC is power off\n", __func__);
-		snprintf(buff, sizeof(buff), "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		return;
-	}
-
-	if (sec->cmd_param[1])
-		snprintf(test, sizeof(test), "TEST=%d,%d", sec->cmd_param[0], sec->cmd_param[1]);
-	else
-		snprintf(test, sizeof(test), "TEST=%d", sec->cmd_param[0]);
-
-	/*
-	 * run_test_open_short() need to be fix for separate by test item(open, short, pattern open)
-	 */
-	if (sec->cmd_param[0] == 1 && sec->cmd_param[1] == 1)
-		run_test_open_short(info);
-
-	if (sec->cmd_param[0] == 1 && sec->cmd_param[1] == 1) {
-		/* 1,1 : open  */
-		if (raw_data->channel_test_data[0] != TEST_CHANNEL_OPEN)
-			goto OK;
-
-		memset(temp, 0x00, sizeof(temp));
-		snprintf(temp, sizeof(temp), "OPEN: ");
-		strlcat(buff, temp, SEC_CMD_STR_LEN);
-
-		check_trx_channel_test(info, buff);
-		input_info(true, &client->dev, "%s\n", buff);
-	} else if (sec->cmd_param[0] == 1 && sec->cmd_param[1] == 2) {
-		/* 1,2 : short  */
-		if (raw_data->channel_test_data[0] != TEST_SHORT)
-			goto OK;
-
-		memset(temp, 0x00, sizeof(temp));
-		snprintf(temp, sizeof(temp), "SHORT: ");
-		strlcat(buff, temp, SEC_CMD_STR_LEN);
-
-		check_trx_channel_test(info, buff);
-		input_info(true, &client->dev, "%s\n", buff);
-	} else if (sec->cmd_param[0] == 2) {
-		/* 2 : micro open(pattern open)  */
-		if (raw_data->channel_test_data[0] != TEST_PATTERN_OPEN)
-			goto OK;
-
-		memset(temp, 0x00, sizeof(temp));
-		snprintf(temp, sizeof(temp), "CRACK: ");
-		strlcat(buff, temp, SEC_CMD_STR_LEN);
-
-		check_trx_channel_test(info, buff);
-		input_info(true, &client->dev, "%s\n", buff);
-	} else if (sec->cmd_param[0] == 3) {
-		/* 3 : bridge short  */
-		snprintf(buff, sizeof(buff), "NA");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_NOT_APPLICABLE;
-
-		sec_cmd_send_event_to_user(sec, test, "RESULT=FAIL");
-
-		input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-				(int)strlen(sec->cmd_result));
-		return;
-	} else {
-		/* 0 or else : old command */
-		if (raw_data->channel_test_data[0] == TEST_PASS)
-			goto OK;
-	}
-
-	snprintf(buff, sizeof(buff), "NG");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-
-	sec_cmd_send_event_to_user(sec, test, "RESULT=FAIL");
-
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-	return;
-
-
-OK:
-	snprintf(buff, sizeof(buff), "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	sec_cmd_send_event_to_user(sec, test, "RESULT=PASS");
-
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-	return;
-
-}
-
-static void touch_aging_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int ret;
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		snprintf(buff, sizeof(buff), "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		goto out;
-	}
-
-	if (sec->cmd_param[0] == 1) {
-		zt_ts_esd_timer_stop(info);
-		ret = ts_set_touchmode(TOUCH_AGING_MODE);
-	} else {
-		ret = ts_set_touchmode(TOUCH_POINT_MODE);
-		zt_ts_esd_timer_start(info);	
-	}
-	if (ret < 0) {
-		snprintf(buff, sizeof(buff), "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	} else {
-		snprintf(buff, sizeof(buff), "OK");
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	}
-
-out:
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-}
-
-static void run_cnd_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u16 min, max;
-	s32 i, j;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(TOUCH_RAW_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->cnd_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	input_info(true,&client->dev, "%s: CND start\n", __func__);
-
-	min = 0xFFFF;
-	max = 0x0000;
-
-	for (i = 0; i < info->cap_info.y_node_num; i++) {
-		for (j = 0; j < info->cap_info.x_node_num; j++) {
-			if (raw_data->cnd_data[i * info->cap_info.x_node_num + j] < min &&
-					raw_data->cnd_data[i * info->cap_info.x_node_num + j] != 0)
-				min = raw_data->cnd_data[i * info->cap_info.x_node_num + j];
-
-			if (raw_data->cnd_data[i * info->cap_info.x_node_num + j] > max)
-				max = raw_data->cnd_data[i * info->cap_info.x_node_num + j];
-		}
-	}
-	snprintf(buff, sizeof(buff), "%d,%d", min, max);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "CND");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	zt_display_rawdata(info, raw_data, TOUCH_RAW_MODE, 0);
-out:
-	if (ret < 0) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-			sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "CND");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_cnd_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[16] = { 0 };
-	char *all_cmdbuff;
-	s32 i, j;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(TOUCH_RAW_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->cnd_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	all_cmdbuff = kzalloc(info->cap_info.x_node_num * info->cap_info.y_node_num * 6, GFP_KERNEL);
-	if (!all_cmdbuff) {
-		input_info(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	for (i = 0; i < info->cap_info.y_node_num; i++) {
-		for (j = 0; j < info->cap_info.x_node_num; j++) {
-			sprintf(buff, "%u,", raw_data->cnd_data[i * info->cap_info.x_node_num + j]);
-			strcat(all_cmdbuff, buff);
-		}
-	}
-
-	sec_cmd_set_cmd_result(sec, all_cmdbuff,
-			strnlen(all_cmdbuff, sizeof(all_cmdbuff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(all_cmdbuff);
-
-out:
-	if (ret < 0) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_dnd_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u16 min, max;
-	s32 i, j;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(TOUCH_DND_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->dnd_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	min = 0xFFFF;
-	max = 0x0000;
-
-	for (i = 0; i < info->cap_info.y_node_num; i++) {
-		for (j = 0; j < info->cap_info.x_node_num; j++) {
-			if (raw_data->dnd_data[i * info->cap_info.x_node_num + j] < min &&
-					raw_data->dnd_data[i * info->cap_info.x_node_num + j] != 0)
-				min = raw_data->dnd_data[i * info->cap_info.x_node_num + j];
-
-			if (raw_data->dnd_data[i * info->cap_info.x_node_num + j] > max)
-				max = raw_data->dnd_data[i * info->cap_info.x_node_num + j];
-		}
-	}
-	snprintf(buff, sizeof(buff), "%d,%d", min, max);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "DND");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	zt_display_rawdata(info, raw_data, TOUCH_DND_MODE, 0);
-out:
-	if (ret < 0) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-			sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "DND");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_dnd_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[16] = { 0 };
-	char *all_cmdbuff;
-	s32 i, j;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(TOUCH_DND_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->dnd_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	all_cmdbuff = kzalloc(info->cap_info.x_node_num * info->cap_info.y_node_num * 6, GFP_KERNEL);
-	if (!all_cmdbuff) {
-		input_info(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	for (i = 0; i < info->cap_info.y_node_num; i++) {
-		for (j = 0; j < info->cap_info.x_node_num; j++) {
-			sprintf(buff, "%u,", raw_data->dnd_data[i * info->cap_info.x_node_num + j]);
-			strcat(all_cmdbuff, buff);
-		}
-	}
-
-	sec_cmd_set_cmd_result(sec, all_cmdbuff,
-			strnlen(all_cmdbuff, sizeof(all_cmdbuff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(all_cmdbuff);
-
-out:
-	if (ret < 0) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_dnd_v_gap_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	char buff_onecmd_1[SEC_CMD_STR_LEN] = { 0 };
-	int x_num = info->cap_info.x_node_num, y_num = info->cap_info.y_node_num;
-	int i, j, offset, val, cur_val, next_val;
-	u16 screen_max = 0x0000;
-
-	sec_cmd_set_default_result(sec);
-
-	memset(raw_data->vgap_data, 0x00, TSP_CMD_NODE_NUM);
-
-	input_info(true, &client->dev, "%s: DND V Gap start\n", __func__);
-
-	input_info(true, &client->dev, "%s : ++++++ DND SPEC +++++++++\n",__func__);
-	for (i = 0; i < y_num - 1; i++) {
-		for (j = 0; j < x_num; j++) {
-			offset = (i * x_num) + j;
-
-			cur_val = raw_data->dnd_data[offset];
-			next_val = raw_data->dnd_data[offset + x_num];
-			if (!next_val) {
-				raw_data->vgap_data[offset] = next_val;
-				continue;
-			}
-
-			if (next_val > cur_val)
-				val = 100 - ((cur_val * 100) / next_val);
-			else
-				val = 100 - ((next_val * 100) / cur_val);
-
-			raw_data->vgap_data[offset] = val;
-
-			if (raw_data->vgap_data[i * x_num + j] > screen_max)
-				screen_max = raw_data->vgap_data[i * x_num + j];
-		}
-	}
-
-	input_info(true, &client->dev, "DND V Gap screen_max %d\n", screen_max);
-	snprintf(buff, sizeof(buff), "%d", screen_max);
-	snprintf(buff_onecmd_1, sizeof(buff_onecmd_1), "%d,%d", 0, screen_max);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff_onecmd_1, strnlen(buff_onecmd_1, sizeof(buff_onecmd_1)), "DND_V_GAP");
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	zt_display_rawdata(info, raw_data, TOUCH_DND_MODE, 1);
-
-	return;
-}
-
-static void run_dnd_h_gap_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	char buff_onecmd_1[SEC_CMD_STR_LEN] = { 0 };
-	int x_num = info->cap_info.x_node_num, y_num = info->cap_info.y_node_num;
-	int i, j, offset, val, cur_val, next_val;
-	u16 screen_max = 0x0000;
-
-	sec_cmd_set_default_result(sec);
-
-	memset(raw_data->hgap_data, 0x00, TSP_CMD_NODE_NUM);
-
-	input_info(true, &client->dev, "%s: DND H Gap start\n", __func__);
-
-	for (i = 0; i < y_num; i++) {
-		for (j = 0; j < x_num - 1; j++) {
-			offset = (i * x_num) + j;
-
-			cur_val = raw_data->dnd_data[offset];
-			if (!cur_val) {
-				raw_data->hgap_data[offset] = cur_val;
-				continue;
-			}
-
-			next_val = raw_data->dnd_data[offset + 1];
-			if (!next_val) {
-				raw_data->hgap_data[offset] = next_val;
-				for (++j; j < x_num - 1; j++) {
-					offset = (i * x_num) + j;
-
-					next_val = raw_data->dnd_data[offset];
-					if (!next_val) {
-						raw_data->hgap_data[offset] = next_val;
-						continue;
-					}
-					break;
-				}
-			}
-
-			if (next_val > cur_val)
-				val = 100 - ((cur_val * 100) / next_val);
-			else
-				val = 100 - ((next_val * 100) / cur_val);
-
-			raw_data->hgap_data[offset] = val;
-
-			if (raw_data->hgap_data[i * x_num + j] > screen_max)
-				screen_max = raw_data->hgap_data[i * x_num + j];
-		}
-	}
-
-	input_info(true, &client->dev, "DND H Gap screen_max %d\n", screen_max);
-	snprintf(buff, sizeof(buff), "%d", screen_max);
-	snprintf(buff_onecmd_1, sizeof(buff_onecmd_1), "%d,%d", 0, screen_max);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff_onecmd_1, strnlen(buff_onecmd_1, sizeof(buff_onecmd_1)), "DND_H_GAP");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	zt_display_rawdata(info, raw_data, TOUCH_DND_MODE, 2);
-
-	return;
-}
-
-static void run_dnd_h_gap_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char temp[SEC_CMD_STR_LEN] = { 0 };
-	char *buff = NULL;
-	int total_node = info->cap_info.x_node_num * info->cap_info.y_node_num;
-	int i, j, offset, val, cur_val, next_val;
-
-	sec_cmd_set_default_result(sec);
-
-	buff = kzalloc(total_node * CMD_RESULT_WORD_LEN, GFP_KERNEL);
-	if (!buff) {
-		snprintf(temp, SEC_CMD_STR_LEN, "NG");
-		sec_cmd_set_cmd_result(sec, temp, SEC_CMD_STR_LEN);
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		return;
-	}
-
-	for (i = 0; i < info->cap_info.y_node_num; i++) {
-		for (j = 0; j < info->cap_info.x_node_num - 1; j++) {
-			offset = (i * info->cap_info.x_node_num) + j;
-
-			cur_val = raw_data->dnd_data[offset];
-			if (!cur_val) {
-				raw_data->hgap_data[offset] = cur_val;
-				continue;
-			}
-
-			next_val = raw_data->dnd_data[offset + 1];
-			if (!next_val) {
-				raw_data->hgap_data[offset] = next_val;
-				for (++j; j < info->cap_info.x_node_num - 1; j++) {
-					offset = (i * info->cap_info.x_node_num) + j;
-
-					next_val = raw_data->dnd_data[offset];
-					if (!next_val) {
-						raw_data->hgap_data[offset] = next_val;
-						continue;
-					}
-					break;
-				}
-			}
-
-			if (next_val > cur_val)
-				val = 100 - ((cur_val * 100) / next_val);
-			else
-				val = 100 - ((next_val * 100) / cur_val);
-
-			raw_data->hgap_data[offset] = val;
-
-			snprintf(temp, CMD_RESULT_WORD_LEN, "%d,", raw_data->hgap_data[offset]);
-			strncat(buff, temp, CMD_RESULT_WORD_LEN);
-			memset(temp, 0x00, SEC_CMD_STR_LEN);
-		}
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, total_node * CMD_RESULT_WORD_LEN));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(buff);
-}
-
-static void run_dnd_v_gap_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char temp[SEC_CMD_STR_LEN] = { 0 };
-	char *buff = NULL;
-	int total_node = info->cap_info.x_node_num * info->cap_info.y_node_num;
-	int i, j, offset, val, cur_val, next_val;
-
-	sec_cmd_set_default_result(sec);
-
-	buff = kzalloc(total_node * CMD_RESULT_WORD_LEN, GFP_KERNEL);
-	if (!buff) {
-		snprintf(temp, SEC_CMD_STR_LEN, "NG");
-		sec_cmd_set_cmd_result(sec, temp, SEC_CMD_STR_LEN);
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		return;
-	}
-
-	for (i = 0; i < info->cap_info.y_node_num - 1; i++) {
-		for (j = 0; j < info->cap_info.x_node_num; j++) {
-			offset = (i * info->cap_info.x_node_num) + j;
-
-			cur_val = raw_data->dnd_data[offset];
-			next_val = raw_data->dnd_data[offset + info->cap_info.x_node_num];
-			if (!next_val) {
-				raw_data->vgap_data[offset] = next_val;
-				continue;
-			}
-
-			if (next_val > cur_val)
-				val = 100 - ((cur_val * 100) / next_val);
-			else
-				val = 100 - ((next_val * 100) / cur_val);
-
-			raw_data->vgap_data[offset] = val;
-
-			snprintf(temp, CMD_RESULT_WORD_LEN, "%d,", raw_data->vgap_data[offset]);
-			strncat(buff, temp, CMD_RESULT_WORD_LEN);
-			memset(temp, 0x00, SEC_CMD_STR_LEN);
-		}
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, total_node * CMD_RESULT_WORD_LEN));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(buff);
-}
-
-static void run_selfdnd_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	int total_node = info->cap_info.x_node_num + info->cap_info.y_node_num;
-	char tx_buff[SEC_CMD_STR_LEN] = { 0 };
-	char rx_buff[SEC_CMD_STR_LEN] = { 0 };
-	u16 tx_min, tx_max, rx_min, rx_max;
-	s32 j;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(TOUCH_SELF_DND_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->selfdnd_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	input_info(true,&client->dev, "%s: SELF DND start\n", __func__);
-
-	tx_min = 0xFFFF;
-	tx_max = 0x0000;
-	rx_min = 0xFFFF;
-	rx_max = 0x0000;
-
-	for (j = 0; j < info->cap_info.x_node_num; j++) {
-		if (raw_data->selfdnd_data[j] < rx_min && raw_data->selfdnd_data[j] != 0)
-			rx_min = raw_data->selfdnd_data[j];
-
-		if (raw_data->selfdnd_data[j] > rx_max)
-			rx_max = raw_data->selfdnd_data[j];
-	}
-
-	for (j = info->cap_info.x_node_num; j < total_node; j++) {
-		if (raw_data->selfdnd_data[j] < tx_min && raw_data->selfdnd_data[j] != 0)
-			tx_min = raw_data->selfdnd_data[j];
-
-		if (raw_data->selfdnd_data[j] > tx_max)
-			tx_max = raw_data->selfdnd_data[j];
-	}
-
-	input_info(true, &client->dev, "%s: SELF DND Pass\n", __func__);
-
-	snprintf(tx_buff, sizeof(tx_buff), "%d,%d", tx_min, tx_max);
-	snprintf(rx_buff, sizeof(rx_buff), "%d,%d", rx_min, rx_max);
-	sec_cmd_set_cmd_result(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING) {
-		sec_cmd_set_cmd_result_all(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)), "SELF_DND_RX");
-	}
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-out:
-	if (ret < 0) {
-		snprintf(rx_buff, sizeof(rx_buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)));
-		if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING) {
-			sec_cmd_set_cmd_result_all(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)), "SELF_DND_RX");
-		}
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_charge_pump_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(TOUCH_CHARGE_PUMP_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->charge_pump_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	snprintf(buff, sizeof(buff), "%d,%d", raw_data->charge_pump_data[0], raw_data->charge_pump_data[0]);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "CHARGE_PUMP");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-out:
-	if (ret < 0) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-			sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "CHARGE_PUMP");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_selfdnd_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char temp[SEC_CMD_STR_LEN] = { 0 };
-	char *buff = NULL;
-	int total_node = info->cap_info.x_node_num + info->cap_info.y_node_num;
-	s32 j;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ts_set_touchmode(TOUCH_SELF_DND_MODE);
-
-	get_raw_data(info, (u8 *)raw_data->selfdnd_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	buff = kzalloc(total_node * CMD_RESULT_WORD_LEN, GFP_KERNEL);
-	if (!buff)
-		goto NG;
-
-	for (j = 0; j < total_node; j++) {
-		snprintf(temp, CMD_RESULT_WORD_LEN, "%d,", raw_data->selfdnd_data[j]);
-		strncat(buff, temp, CMD_RESULT_WORD_LEN);
-		memset(temp, 0x00, SEC_CMD_STR_LEN);
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, total_node * CMD_RESULT_WORD_LEN));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(buff);
-
-NG:
-	if (sec->cmd_state != SEC_CMD_STATUS_OK) {
-		snprintf(temp, SEC_CMD_STR_LEN, "NG");
-		sec_cmd_set_cmd_result(sec, temp, SEC_CMD_STR_LEN);
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-	zt_ts_esd_timer_start(info);
-}
-
-static void run_self_saturation_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	int total_node = info->cap_info.x_node_num + info->cap_info.y_node_num;
-	char tx_buff[SEC_CMD_STR_LEN] = { 0 };
-	char rx_buff[SEC_CMD_STR_LEN] = { 0 };
-	u16 tx_min, tx_max, rx_min, rx_max;
-	s32 j;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(DEF_RAW_SELF_SSR_DATA_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->ssr_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	input_info(true,&client->dev, "%s: SELF SATURATION start\n", __func__);
-
-	tx_min = 0xFFFF;
-	tx_max = 0x0000;
-	rx_min = 0xFFFF;
-	rx_max = 0x0000;
-
-	for (j = 0; j < info->cap_info.x_node_num; j++) {
-		if (raw_data->ssr_data[j] < rx_min && raw_data->ssr_data[j] != 0)
-			rx_min = raw_data->ssr_data[j];
-
-		if (raw_data->ssr_data[j] > rx_max)
-			rx_max = raw_data->ssr_data[j];
-	}
-
-	for (j = info->cap_info.x_node_num; j < total_node; j++) {
-		if (raw_data->ssr_data[j] < tx_min && raw_data->ssr_data[j] != 0)
-			tx_min = raw_data->ssr_data[j];
-
-		if (raw_data->ssr_data[j] > tx_max)
-			tx_max = raw_data->ssr_data[j];
-	}
-
-	input_info(true, &client->dev, "%s: SELF SATURATION Pass\n", __func__);
-
-	snprintf(tx_buff, sizeof(tx_buff), "%d,%d", tx_min, tx_max);
-	snprintf(rx_buff, sizeof(rx_buff), "%d,%d", rx_min, rx_max);
-	sec_cmd_set_cmd_result(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING) {
-		sec_cmd_set_cmd_result_all(sec, tx_buff, strnlen(tx_buff, sizeof(tx_buff)), "SELF_SATURATION_TX");
-		sec_cmd_set_cmd_result_all(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)), "SELF_SATURATION_RX");
-	}
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-out:
-	if (ret < 0) {
-		snprintf(rx_buff, sizeof(rx_buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)));
-		if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING) {
-			sec_cmd_set_cmd_result_all(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)), "SELF_SATURATION_TX");
-			sec_cmd_set_cmd_result_all(sec, rx_buff, strnlen(rx_buff, sizeof(rx_buff)), "SELF_SATURATION_RX");
-		}
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_ssr_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[16] = { 0 };
-	int total_node = info->cap_info.x_node_num + info->cap_info.y_node_num;
-	char *all_cmdbuff;
-	s32 j;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(DEF_RAW_SELF_SSR_DATA_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto out;
-	}
-	get_raw_data(info, (u8 *)raw_data->ssr_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	all_cmdbuff = kzalloc(total_node * 6, GFP_KERNEL);
-	if (!all_cmdbuff) {
-		input_info(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	for (j = 0; j < total_node; j++) {
-		sprintf(buff, "%u,", raw_data->ssr_data[j]);
-		strcat(all_cmdbuff, buff);
-	}
-
-	sec_cmd_set_cmd_result(sec, all_cmdbuff,
-			strnlen(all_cmdbuff, sizeof(all_cmdbuff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(all_cmdbuff);
-
-out:
-	if (ret < 0) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_selfdnd_h_gap_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	char buff_onecmd[SEC_CMD_STR_LEN] = { 0 };
-	int j, offset, val, cur_val, next_val;
-	u16 screen_max = 0x0000;
-
-	sec_cmd_set_default_result(sec);
-
-	memset(raw_data->self_hgap_data, 0x00, TSP_CMD_NODE_NUM);
-
-	input_info(true, &client->dev, "%s: SELFDND H Gap start\n", __func__);
-
-	for (j = 0; j < info->cap_info.x_node_num - 1; j++) {
-		offset = j;
-		cur_val = raw_data->selfdnd_data[offset];
-
-		if (!cur_val) {
-			raw_data->self_hgap_data[offset] = cur_val;
-			continue;
-		}
-
-		next_val = raw_data->selfdnd_data[offset + 1];
-
-		if (next_val > cur_val)
-			val = 100 - ((cur_val * 100) / next_val);
-		else
-			val = 100 - ((next_val * 100) / cur_val);
-
-		raw_data->self_hgap_data[offset] = val;
-
-		if (raw_data->self_hgap_data[j] > screen_max)
-			screen_max = raw_data->self_hgap_data[j];
-
-	}
-
-	input_info(true, &client->dev, "SELFDND H Gap screen_max %d\n", screen_max);
-	snprintf(buff, sizeof(buff), "%d", screen_max);
-	snprintf(buff_onecmd, sizeof(buff_onecmd), "%d,%d", 0, screen_max);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff_onecmd, strnlen(buff_onecmd, sizeof(buff_onecmd)), "SELF_DND_H_GAP");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	return;
-}
-
-static void run_selfdnd_h_gap_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char temp[SEC_CMD_STR_LEN] = { 0 };
-	char *buff = NULL;
-	int total_node = info->cap_info.y_node_num;
-	int j, offset, val, cur_val, next_val;
-
-	sec_cmd_set_default_result(sec);
-
-	buff = kzalloc(total_node * CMD_RESULT_WORD_LEN, GFP_KERNEL);
-	if (!buff) {
-		snprintf(temp, SEC_CMD_STR_LEN, "NG");
-		sec_cmd_set_cmd_result(sec, temp, SEC_CMD_STR_LEN);
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		return;
-	}
-
-	for (j = 0; j < info->cap_info.x_node_num - 1; j++) {
-		offset = j;
-		cur_val = raw_data->selfdnd_data[offset];
-
-		if (!cur_val) {
-			raw_data->self_hgap_data[offset] = cur_val;
-			continue;
-		}
-
-		next_val = raw_data->selfdnd_data[offset + 1];
-
-		if (next_val > cur_val)
-			val = 100 - ((cur_val * 100) / next_val);
-		else
-			val = 100 - ((next_val * 100) / cur_val);
-
-		raw_data->self_hgap_data[offset] = val;
-
-		snprintf(temp, CMD_RESULT_WORD_LEN, "%d,", raw_data->self_hgap_data[offset]);
-		strncat(buff, temp, CMD_RESULT_WORD_LEN);
-		memset(temp, 0x00, SEC_CMD_STR_LEN);
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, total_node * CMD_RESULT_WORD_LEN));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(buff);
-}
-
-static void run_tsp_rawdata_read(void *device_data, u16 rawdata_mode, s16* buff)
+void run_tsp_rawdata_read(void *device_data, u16 rawdata_mode, s16* buff)
 {
 	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
 	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
@@ -5706,503 +3397,7 @@ F1 : not support mis cal concept
 F0 : initial value in function
 00 : pass
  */
-
-static void run_mis_cal_read(void * device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct zt_ts_platform_data *pdata = info->pdata;
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int x_num = info->cap_info.x_node_num, y_num = info->cap_info.y_node_num;
-	int i, j, offset;
-	char mis_cal_data = 0xF0;
-	int ret = 0;
-	s16 raw_data_buff[TSP_CMD_NODE_NUM];
-	u16 chip_eeprom_info;
-	int min = 0xFFFF, max = -0xFF;
-
-	zt_ts_esd_timer_stop(info);
-	disable_irq(info->irq);
-	sec_cmd_set_default_result(sec);
-
-	if (pdata->mis_cal_check == 0) {
-		input_info(true, &info->client->dev, "%s: [ERROR] not support\n", __func__);
-		mis_cal_data = 0xF1;
-		goto NG;
-	}
-
-	if (info->work_state == SUSPEND) {
-		input_info(true, &info->client->dev, "%s: [ERROR] Touch is stopped\n",__func__);
-		mis_cal_data = 0xF2;
-		goto NG;
-	}
-
-	if (read_data(info->client, ZT_EEPROM_INFO, (u8 *)&chip_eeprom_info, 2) < 0) {
-		input_info(true, &info->client->dev, "%s: read eeprom_info i2c fail!\n", __func__);
-		mis_cal_data = 0xF3;
-		goto NG;
-	}
-
-	if (zinitix_bit_test(chip_eeprom_info, 0)) {
-		input_info(true, &info->client->dev, "%s: eeprom cal 0, skip !\n", __func__);
-		mis_cal_data = 0xF1;
-		goto NG;
-	}
-
-	ret = ts_set_touchmode(TOUCH_REF_ABNORMAL_TEST_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		mis_cal_data = 0xF4;
-		goto NG;
-	}
-	ret = get_raw_data(info, (u8 *)raw_data->reference_data_abnormal, 2);
-	if (!ret) {
-		input_info(true, &info->client->dev, "%s:[ERROR] i2c fail!\n", __func__);
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		mis_cal_data = 0xF4;
-		goto NG;
-	}
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	input_info(true, &info->client->dev, "%s start\n", __func__);
-
-	ret = 1;
-	for (i = 0; i < y_num; i++) {
-		for (j = 0; j < x_num; j++) {
-			offset = (i * x_num) + j;
-
-			if (raw_data->reference_data_abnormal[offset] < min)
-				min = raw_data->reference_data_abnormal[offset];
-
-			if (raw_data->reference_data_abnormal[offset] > max)
-				max = raw_data->reference_data_abnormal[offset];
-		}
-	}
-	if (!ret)
-		goto NG;
-
-	mis_cal_data = 0x00;
-	snprintf(buff, sizeof(buff), "%d,%d", min, max);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "MIS_CAL");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-
-	zt_display_rawdata(info, raw_data, TOUCH_REF_ABNORMAL_TEST_MODE, 0);
-
-	return;
-NG:
-	snprintf(buff, sizeof(buff), "%s_%d", "NG", mis_cal_data);
-
-	if (mis_cal_data == 0xFD) {
-		run_tsp_rawdata_read(device_data, 7, raw_data_buff);
-		run_tsp_rawdata_read(device_data, TOUCH_REFERENCE_MODE, raw_data_buff);
-	}
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "MIS_CAL");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	input_info(true, &client->dev, "%s: \"%s\"(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void run_mis_cal_read_all(void * device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char temp[SEC_CMD_STR_LEN] = { 0 };
-	char *buff = NULL;
-	int total_node = info->cap_info.x_node_num * info->cap_info.y_node_num;
-	int i, j, offset;
-
-	zt_ts_esd_timer_stop(info);
-	disable_irq(info->irq);
-
-	sec_cmd_set_default_result(sec);
-
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	buff = kzalloc(total_node * CMD_RESULT_WORD_LEN, GFP_KERNEL);
-	if (!buff)
-		goto NG;
-
-	for (i = 0; i < info->cap_info.y_node_num ; i++) {
-		for (j = 0; j < info->cap_info.x_node_num ; j++) {
-			offset = (i * info->cap_info.x_node_num) + j;
-			snprintf(temp, CMD_RESULT_WORD_LEN, "%d,", raw_data->reference_data_abnormal[offset]);
-			strncat(buff, temp, CMD_RESULT_WORD_LEN);
-			memset(temp, 0x00, SEC_CMD_STR_LEN);
-		}
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, total_node * CMD_RESULT_WORD_LEN));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(buff);
-
-NG:
-	if (sec->cmd_state != SEC_CMD_STATUS_OK) {
-		snprintf(temp, SEC_CMD_STR_LEN, "NG");
-		sec_cmd_set_cmd_result(sec, temp, SEC_CMD_STR_LEN);
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-}
-
-static void run_jitter_test(void * device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	char tbuff[2] = { 0 };
-	short jitter_max;
-	int ret = 0;
-
-	zt_ts_esd_timer_stop(info);
-	disable_irq(info->irq);
-	sec_cmd_set_default_result(sec);
-
-	if (info->work_state == SUSPEND) {
-		input_info(true, &info->client->dev, "%s: [ERROR] Touch is stopped\n",__func__);
-		goto NG;
-	}
-
-	if (write_reg(client, ZT_JITTER_SAMPLING_CNT, 0x0064) != I2C_SUCCESS) {
-		input_err(true, &client->dev, "%s: failed SAMPLING_CNT\n", __func__);
-		goto NG;
-	}
-
-	ret = ts_set_touchmode(TOUCH_JITTER_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto NG;
-	}
-
-	zt_delay(1500);
-
-	ret = read_data(client, ZT_JITTER_RESULT, tbuff, 2);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		input_err(true, &client->dev,"%s: fail fw_minor_version\n", __func__);
-		goto NG;
-	}
-
-	jitter_max = tbuff[1] << 8 | tbuff[0];
-
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	snprintf(buff, sizeof(buff), "%d", jitter_max);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	input_info(true, &client->dev, "%s: %s\n", __func__, buff);
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-
-	return;
-NG:
-	snprintf(buff, sizeof(buff), "%s", "NG");
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	input_info(true, &client->dev, "%s: Failed\n", __func__);
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-
-static void run_factory_miscalibration(void * device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct zt_ts_platform_data *pdata = info->pdata;
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	char tbuff[2] = { 0 };
-	char mis_cal_data = 0xF0;
-	int ret = 0;
-	u16 chip_eeprom_info;
-
-	zt_ts_esd_timer_stop(info);
-	disable_irq(info->irq);
-	sec_cmd_set_default_result(sec);
-
-	if (pdata->mis_cal_check == 0) {
-		input_info(true, &info->client->dev, "%s: [ERROR] not support\n", __func__);
-		mis_cal_data = 0xF1;
-		goto NG;
-	}
-
-	if (info->work_state == SUSPEND) {
-		input_info(true, &info->client->dev, "%s: [ERROR] Touch is stopped\n",__func__);
-		mis_cal_data = 0xF2;
-		goto NG;
-	}
-
-	if (read_data(info->client, ZT_EEPROM_INFO, (u8 *)&chip_eeprom_info, 2) < 0) {
-		input_info(true, &info->client->dev, "%s: read eeprom_info i2c fail!\n", __func__);
-		mis_cal_data = 0xF3;
-		goto NG;
-	}
-
-	if (zinitix_bit_test(chip_eeprom_info, 0)) {
-		input_info(true, &info->client->dev, "%s: eeprom cal 0, skip !\n", __func__);
-		mis_cal_data = 0xF1;
-		goto NG;
-	}
-
-	ret = ts_set_touchmode(TOUCH_REF_ABNORMAL_TEST_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		mis_cal_data = 0xF4;
-		goto NG;
-	}
-
-	ret = write_cmd(client, ZT_MIS_CAL_SET);
-	if (ret != I2C_SUCCESS) {
-		input_err(true, &client->dev, "%s:failed mis_cal_set\n", __func__);
-		mis_cal_data = 0xF4;
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto NG;
-	}
-
-	zt_delay(600);
-
-	ret = read_data(client, ZT_MIS_CAL_RESULT, tbuff, 2);
-	if (ret < 0) {
-		input_err(true, &client->dev,"%s: fail fw_minor_version\n", __func__);
-		mis_cal_data = 0xF4;
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto NG;
-	}
-
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	input_info(true, &info->client->dev, "%s start\n", __func__);
-
-	if (tbuff[1] == 0x55) {
-		snprintf(buff, sizeof(buff), "OK,0,%d", tbuff[0]);
-	} else if (tbuff[1] == 0xAA) {
-		snprintf(buff, sizeof(buff), "NG,0,%d", tbuff[0]);
-	} else {
-		input_err(true, &client->dev,"%s: failed tbuff[1]:0x%x, tbuff[0]:0x%x \n",
-				__func__, tbuff[1], tbuff[0]);
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		goto NG;
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	input_info(true, &client->dev, "%s: %s\n", __func__, buff);
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-
-	return;
-NG:
-	snprintf(buff, sizeof(buff), "%s_%d", "NG", mis_cal_data);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	input_info(true, &client->dev, "%s: %s\n", __func__, buff);
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
 #ifdef TCLM_CONCEPT
-static void get_pat_information(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[50] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	snprintf(buff, sizeof(buff), "C%02XT%04X.%4s%s%c%d%c%d%c%d",
-			info->tdata->nvdata.cal_count, info->tdata->nvdata.tune_fix_ver, info->tdata->tclm_string[info->tdata->nvdata.cal_position].f_name,
-			(info->tdata->tclm_level == TCLM_LEVEL_LOCKDOWN) ? ".L " : " ",
-			info->tdata->cal_pos_hist_last3[0], info->tdata->cal_pos_hist_last3[1],
-			info->tdata->cal_pos_hist_last3[2], info->tdata->cal_pos_hist_last3[3],
-			info->tdata->cal_pos_hist_last3[4], info->tdata->cal_pos_hist_last3[5]);
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-}
-
-/* FACTORY TEST RESULT SAVING FUNCTION
- * bit 3 ~ 0 : OCTA Assy
- * bit 7 ~ 4 : OCTA module
- * param[0] : OCTA module(1) / OCTA Assy(2)
- * param[1] : TEST NONE(0) / TEST FAIL(1) / TEST PASS(2) : 2 bit
- */
-static void get_tsp_test_result(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char cbuff[SEC_CMD_STR_LEN] = { 0 };
-	u8 buff[2] = {0};
-
-	sec_cmd_set_default_result(sec);
-
-	get_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_FAC_RESULT, (u8 *)buff, 2);
-	info->test_result.data[0] = buff[0];
-
-	input_info(true, &info->client->dev, "%s : %X", __func__, info->test_result.data[0]);
-
-	if (info->test_result.data[0] == 0xFF) {
-		input_info(true, &info->client->dev, "%s: clear factory_result as zero\n", __func__);
-		info->test_result.data[0] = 0;
-	}
-
-	snprintf(cbuff, sizeof(cbuff), "M:%s, M:%d, A:%s, A:%d",
-			info->test_result.module_result == 0 ? "NONE" :
-			info->test_result.module_result == 1 ? "FAIL" : "PASS",
-			info->test_result.module_count,
-			info->test_result.assy_result == 0 ? "NONE" :
-			info->test_result.assy_result == 1 ? "FAIL" : "PASS",
-			info->test_result.assy_count);
-
-	sec_cmd_set_cmd_result(sec, cbuff, strnlen(cbuff, sizeof(cbuff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-}
-
-static void set_tsp_test_result(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char cbuff[SEC_CMD_STR_LEN] = { 0 };
-	u8 buff[2] = {0};
-
-	sec_cmd_set_default_result(sec);
-
-	get_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_FAC_RESULT, (u8 *)buff, 2);
-	info->test_result.data[0] = buff[0];
-
-	input_info(true, &info->client->dev, "%s : %X", __func__, info->test_result.data[0]);
-
-	if (info->test_result.data[0] == 0xFF) {
-		input_info(true, &info->client->dev, "%s: clear factory_result as zero\n", __func__);
-		info->test_result.data[0] = 0;
-	}
-
-	if (sec->cmd_param[0] == TEST_OCTA_ASSAY) {
-		info->test_result.assy_result = sec->cmd_param[1];
-		if (info->test_result.assy_count < 3)
-			info->test_result.assy_count++;
-
-	} else if (sec->cmd_param[0] == TEST_OCTA_MODULE) {
-		info->test_result.module_result = sec->cmd_param[1];
-		if (info->test_result.module_count < 3)
-			info->test_result.module_count++;
-	}
-
-	input_info(true, &info->client->dev, "%s: [0x%X] M:%s, M:%d, A:%s, A:%d\n",
-			__func__, info->test_result.data[0],
-			info->test_result.module_result == 0 ? "NONE" :
-			info->test_result.module_result == 1 ? "FAIL" : "PASS",
-			info->test_result.module_count,
-			info->test_result.assy_result == 0 ? "NONE" :
-			info->test_result.assy_result == 1 ? "FAIL" : "PASS",
-			info->test_result.assy_count);
-
-	set_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_FAC_RESULT, &info->test_result.data[0], 1);
-
-	snprintf(cbuff, sizeof(cbuff), "OK");
-	sec_cmd_set_cmd_result(sec, cbuff, strnlen(cbuff, sizeof(cbuff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-}
-
-static void increase_disassemble_count(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u8 count[2] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (info->tsp_pwr_enabled == POWER_OFF) {
-		input_err(true, &info->client->dev, "%s: IC is power off\n", __func__);
-		snprintf(buff, sizeof(buff), "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		return;
-	}
-
-	get_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_DISASSEMBLE_COUNT, count, 2);
-	input_info(true, &info->client->dev, "%s: current disassemble count: %d\n", __func__, count[0]);
-
-	if (count[0] == 0xFF)
-		count[0] = 0;
-	if (count[0] < 0xFE)
-		count[0]++;
-
-	set_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_DISASSEMBLE_COUNT, count , 2);
-
-	zt_delay(5);
-
-	memset(count, 0x00, 2);
-	get_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_DISASSEMBLE_COUNT, count, 2);
-	input_info(true, &info->client->dev, "%s: check disassemble count: %d\n", __func__, count[0]);
-
-	snprintf(buff, sizeof(buff), "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-}
-
-static void get_disassemble_count(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u8 count[2] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (info->tsp_pwr_enabled == POWER_OFF) {
-		input_err(true, &info->client->dev, "%s: IC is power off\n", __func__);
-		snprintf(buff, sizeof(buff), "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		return;
-	}
-
-	get_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_DISASSEMBLE_COUNT, count, 2);
-	if (count[0] == 0xFF) {
-		count[0] = 0;
-		count[1] = 0;
-		set_zt_tsp_nvm_data(info, ZT_TS_NVM_OFFSET_DISASSEMBLE_COUNT, count , 2);
-	}
-
-	input_info(true, &info->client->dev, "%s: read disassemble count: %d\n", __func__, count[0]);
-	snprintf(buff, sizeof(buff), "%d", count[0]);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-}
-
-#if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650) || defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650M)
-#define DEF_IUM_ADDR_OFFSET		0xB000
-#else
-#define DEF_IUM_ADDR_OFFSET		0xF0A0
-#endif
-#define DEF_IUM_LOCK			0xF0F6
-#define DEF_IUM_UNLOCK			0xF0FA
-#define DEF_IUM_SAVE_CMD		0xF0F8
-
 int get_zt_tsp_nvm_data(struct zt_ts_info *info, u8 addr, u8 *values, u16 length)
 {
 	struct i2c_client *client = info->client;
@@ -6280,7 +3475,6 @@ int set_zt_tsp_nvm_data(struct zt_ts_info *info, u8 addr, u8 *values, u16 length
 		input_err(true, &client->dev, "%s: failed ium lock\n", __func__);
 		goto fail_ium_random_write;
 	}
-	zt_delay(40);
 
 	buff_start = addr;	//custom setting address(0~62, 0,2,4,6)
 
@@ -6440,13 +3634,11 @@ int zt_tclm_data_write(struct i2c_client *client, int address)
  *		landscape -> normal (etc) : 0xAC....  + 0xAD, 0
  */
 
-static void set_grip_data_to_ic(struct zt_ts_info *ts, u8 flag)
+void set_grip_data_to_ic(struct zt_ts_info *ts, u8 flag)
 {
 	struct i2c_client *client = ts->client;
 
 	input_info(true, &ts->client->dev, "%s: flag: %02X (clr,lan,nor,edg,han)\n", __func__, flag);
-
-	mutex_lock(&ts->power_init);
 
 	if (flag & G_SET_EDGE_HANDLER) {
 		if (ts->grip_edgehandler_direction == 0) {
@@ -6547,107 +3739,9 @@ static void set_grip_data_to_ic(struct zt_ts_info *ts, u8 flag)
 		input_info(true, &ts->client->dev, "%s: 0x%02X %02X\n", __func__,
 				ZT_EDGE_LANDSCAPE_MODE, ts->grip_landscape_mode);
 	}
-	mutex_unlock(&ts->power_init);
+
 }
 
-/*
- *	index  0 :  set edge handler
- *		1 :  portrait (normal) mode
- *		2 :  landscape mode
- *
- *	data
- *		0, X (direction), X (y start), X (y end)
- *		direction : 0 (off), 1 (left), 2 (right)
- *			ex) echo set_grip_data,0,2,600,900 > cmd
- *
- *		1, X (edge zone), X (dead zone up x), X (dead zone down x), X (dead zone y)
- *			ex) echo set_grip_data,1,200,10,50,1500 > cmd
- *
- *		2, 1 (landscape mode), X (edge zone), X (dead zone x), X (dead zone top y), X (dead zone bottom y), X (edge zone top y), X (edge zone bottom y)
- *			ex) echo set_grip_data,2,1,200,100,120,0 > cmd
- *
- *		2, 0 (portrait mode)
- *			ex) echo set_grip_data,2,0  > cmd
- */
-
-static void set_grip_data(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *ts = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u8 mode = G_NONE;
-
-	sec_cmd_set_default_result(sec);
-
-	memset(buff, 0, sizeof(buff));
-
-	if (sec->cmd_param[0] == 0) {	// edge handler
-		if (sec->cmd_param[1] == 0) {	// clear
-			ts->grip_edgehandler_direction = 0;
-		} else if (sec->cmd_param[1] < 3) {
-			ts->grip_edgehandler_direction = sec->cmd_param[1];
-			ts->grip_edgehandler_start_y = sec->cmd_param[2];
-			ts->grip_edgehandler_end_y = sec->cmd_param[3];
-		} else {
-			input_err(true, &ts->client->dev, "%s: cmd1 is abnormal, %d (%d)\n",
-					__func__, sec->cmd_param[1], __LINE__);
-			goto err_grip_data;
-		}
-
-		mode = mode | G_SET_EDGE_HANDLER;
-		set_grip_data_to_ic(ts, mode);
-	} else if (sec->cmd_param[0] == 1) {	// normal mode
-		if (ts->grip_edge_range != sec->cmd_param[1])
-			mode = mode | G_SET_EDGE_ZONE;
-
-		ts->grip_edge_range = sec->cmd_param[1];
-		ts->grip_deadzone_up_x = sec->cmd_param[2];
-		ts->grip_deadzone_dn_x = sec->cmd_param[3];
-		ts->grip_deadzone_y = sec->cmd_param[4];
-		mode = mode | G_SET_NORMAL_MODE;
-
-		if (ts->grip_landscape_mode == 1) {
-			ts->grip_landscape_mode = 0;
-			mode = mode | G_CLR_LANDSCAPE_MODE;
-		}
-		set_grip_data_to_ic(ts, mode);
-	} else if (sec->cmd_param[0] == 2) {	// landscape mode
-		if (sec->cmd_param[1] == 0) {	// normal mode
-			ts->grip_landscape_mode = 0;
-			mode = mode | G_CLR_LANDSCAPE_MODE;
-		} else if (sec->cmd_param[1] == 1) {
-			ts->grip_landscape_mode = 1;
-			ts->grip_landscape_edge = sec->cmd_param[2];
-			ts->grip_landscape_deadzone	= sec->cmd_param[3];
-			ts->grip_landscape_top_deadzone = sec->cmd_param[4];
-			ts->grip_landscape_bottom_deadzone = sec->cmd_param[5];
-			ts->grip_landscape_top_gripzone = sec->cmd_param[6];
-			ts->grip_landscape_bottom_gripzone = sec->cmd_param[7];
-			mode = mode | G_SET_LANDSCAPE_MODE;
-		} else {
-			input_err(true, &ts->client->dev, "%s: cmd1 is abnormal, %d (%d)\n",
-					__func__, sec->cmd_param[1], __LINE__);
-			goto err_grip_data;
-		}
-		set_grip_data_to_ic(ts, mode);
-	} else {
-		input_err(true, &ts->client->dev, "%s: cmd0 is abnormal, %d", __func__, sec->cmd_param[0]);
-		goto err_grip_data;
-	}
-
-	snprintf(buff, sizeof(buff), "OK");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-	return;
-
-err_grip_data:
-
-	snprintf(buff, sizeof(buff), "NG");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-}
 
 void zt_set_grip_type(struct zt_ts_info *ts, u8 set_type)
 {
@@ -6676,113 +3770,6 @@ void zt_set_grip_type(struct zt_ts_info *ts, u8 set_type)
 		set_grip_data_to_ic(ts, mode);
 }
 
-static void set_touchable_area(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		goto out;
-	}
-
-	input_info(true, &info->client->dev,
-			"%s: set 16:9 mode %s\n", __func__, sec->cmd_param[0] ? "enable" : "disable");
-
-	zt_set_optional_mode(info, DEF_OPTIONAL_MODE_TOUCHABLE_AREA, sec->cmd_param[0]);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-out:
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-}
-
-static void clear_cover_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int arg = sec->cmd_param[0];
-
-	sec_cmd_set_default_result(sec);
-	snprintf(buff, sizeof(buff), "%u", (unsigned int) arg);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 3) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	} else {
-		if (sec->cmd_param[0] > 1) {
-			info->flip_enable = true;
-			info->cover_type = sec->cmd_param[1];
-#ifdef CONFIG_TRUSTONIC_TRUSTED_UI
-			zt_delay(100);
-			if (TRUSTEDUI_MODE_TUI_SESSION & trustedui_get_current_mode()) {
-				tui_force_close(1);
-				zt_delay(100);
-				if (TRUSTEDUI_MODE_TUI_SESSION & trustedui_get_current_mode()) {
-					trustedui_clear_mask(TRUSTEDUI_MODE_VIDEO_SECURED|TRUSTEDUI_MODE_INPUT_SECURED);
-					trustedui_set_mode(TRUSTEDUI_MODE_OFF);
-				}
-			}
-#endif // CONFIG_TRUSTONIC_TRUSTED_UI
-#ifdef CONFIG_SAMSUNG_TUI
-			stui_cancel_session();
-#endif
-		} else {
-			info->flip_enable = false;
-		}
-
-		set_cover_type(info, info->flip_enable);
-
-		snprintf(buff, sizeof(buff), "%s", "OK");
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	}
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	return;
-}
-
-static void clear_reference_data(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	zt_ts_esd_timer_stop(info);
-
-	write_reg(client, ZT_EEPROM_INFO, 0xffff);
-
-	write_reg(client, VCMD_NVM_WRITE_ENABLE, 0x0001);
-	usleep_range(100, 100);
-	if (write_cmd(client, ZT_SAVE_STATUS_CMD) != I2C_SUCCESS)
-		return;
-
-	zt_delay(500);
-	write_reg(client, VCMD_NVM_WRITE_ENABLE, 0x0000);
-	usleep_range(100, 100);
-
-	zt_ts_esd_timer_start(info);
-	input_info(true, &client->dev, "%s: TSP clear calibration bit\n", __func__);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__,
-			sec->cmd_result, (int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-	return;
-}
 
 int zt_tclm_execute_force_calibration(struct i2c_client *client, int cal_mode)
 {
@@ -6794,7 +3781,7 @@ int zt_tclm_execute_force_calibration(struct i2c_client *client, int cal_mode)
 	return 0;
 }
 
-static void ts_enter_strength_mode(struct zt_ts_info *info, int testnum)
+void ts_enter_strength_mode(struct zt_ts_info *info, int testnum)
 {
 	struct i2c_client *client = info->client;
 	u8 i;
@@ -6848,7 +3835,7 @@ static void ts_enter_strength_mode(struct zt_ts_info *info, int testnum)
 	mutex_unlock(&info->work_lock);
 }
 
-static void ts_exit_strength_mode(struct zt_ts_info *info)
+void ts_exit_strength_mode(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
 	u8 i;
@@ -6895,7 +3882,7 @@ static void ts_exit_strength_mode(struct zt_ts_info *info)
 	mutex_unlock(&info->work_lock);
 }
 
-static void ts_get_strength_data(struct zt_ts_info *info)
+void ts_get_strength_data(struct zt_ts_info *info)
 {
 	struct i2c_client *client = info->client;
 	int i, j, n;
@@ -6916,2227 +3903,6 @@ static void ts_get_strength_data(struct zt_ts_info *info)
 	}
 	mutex_unlock(&info->raw_data_lock);
 }
-
-static void run_cs_raw_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int retry = 0;
-	char *all_cmdbuff;
-	s32 i, j;
-
-	sec_cmd_set_default_result(sec);
-
-	disable_irq(info->irq);
-
-	ts_enter_strength_mode(info, TOUCH_RAW_MODE);
-
-	while (gpio_get_value(info->pdata->gpio_int)) {
-		zt_delay(30);
-
-		retry++;
-
-		input_info(true, &client->dev, "%s: retry:%d\n", __func__, retry);
-
-		if (retry > 100) {
-			enable_irq(info->irq);
-			goto out;
-		}
-	}
-	ts_get_raw_data(info);
-
-	ts_exit_strength_mode(info);
-
-	enable_irq(info->irq);
-
-	ts_get_strength_data(info);
-
-	all_cmdbuff = kzalloc(info->cap_info.x_node_num * info->cap_info.y_node_num * 6, GFP_KERNEL);
-	if (!all_cmdbuff) {
-		input_info(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		goto out;
-	}
-
-	for (i = 0; i < info->cap_info.y_node_num; i++) {
-		for (j = 0; j < info->cap_info.x_node_num; j++) {
-			sprintf(buff, "%d,", info->cur_data[i * info->cap_info.x_node_num + j]);
-			strcat(all_cmdbuff, buff);
-		}
-	}
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, all_cmdbuff,
-			strnlen(all_cmdbuff, sizeof(all_cmdbuff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(all_cmdbuff);
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__,
-			sec->cmd_result, (int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-	return;
-
-out:
-	snprintf(buff, sizeof(buff), "%s", "NG");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__,
-			sec->cmd_result, (int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-}
-
-static void run_cs_delta_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int retry = 0;
-	char *all_cmdbuff;
-	s32 i, j;
-
-	sec_cmd_set_default_result(sec);
-
-	zt_ts_esd_timer_stop(info);
-	disable_irq(info->irq);
-
-	ts_enter_strength_mode(info, TOUCH_DELTA_MODE);
-
-	while (gpio_get_value(info->pdata->gpio_int)) {
-		zt_delay(30);
-
-		retry++;
-
-		input_info(true, &client->dev, "%s: retry:%d\n", __func__, retry);
-
-		if (retry > 100) {
-			enable_irq(info->irq);
-			zt_ts_esd_timer_start(info);
-			goto out;
-		}
-	}
-	ts_get_raw_data(info);
-
-	ts_exit_strength_mode(info);
-
-	enable_irq(info->irq);
-
-	zt_ts_esd_timer_start(info);
-
-	ts_get_strength_data(info);
-
-	all_cmdbuff = kzalloc(info->cap_info.x_node_num * info->cap_info.y_node_num * 6, GFP_KERNEL);
-	if (!all_cmdbuff) {
-		input_info(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		goto out;
-	}
-
-	for (i = 0; i < info->cap_info.y_node_num; i++) {
-		for (j = 0; j < info->cap_info.x_node_num; j++) {
-			sprintf(buff, "%d,", info->cur_data[i * info->cap_info.x_node_num + j]);
-			strcat(all_cmdbuff, buff);
-		}
-	}
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, all_cmdbuff,
-			strnlen(all_cmdbuff, sizeof(all_cmdbuff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	kfree(all_cmdbuff);
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__,
-			sec->cmd_result, (int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-	return;
-
-out:
-	snprintf(buff, sizeof(buff), "%s", "NG");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__,
-			sec->cmd_result, (int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-}
-
-static void run_ref_calibration(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int i;
-#ifdef TCLM_CONCEPT
-	int ret;
-#endif
-	sec_cmd_set_default_result(sec);
-
-	if (info->finger_cnt1 != 0) {
-		input_info(true, &client->dev, "%s: return (finger cnt %d)\n", __func__, info->finger_cnt1);
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		return;
-	}
-
-	disable_irq(info->irq);
-
-	zt_ts_esd_timer_stop(info);
-	zt_power_control(info, POWER_OFF);
-	zt_power_control(info, POWER_ON_SEQUENCE);
-
-	if (ts_hw_calibration(info) == true) {
-#ifdef TCLM_CONCEPT
-		/* devide tclm case */
-		sec_tclm_case(info->tdata, sec->cmd_param[0]);
-
-		input_info(true, &info->client->dev, "%s: param, %d, %c, %d\n", __func__,
-				sec->cmd_param[0], sec->cmd_param[0], info->tdata->root_of_calibration);
-
-		ret = sec_execute_tclm_package(info->tdata, 1);
-		if (ret < 0) {
-			input_err(true, &info->client->dev,
-					"%s: sec_execute_tclm_package\n", __func__);
-		}
-		sec_tclm_root_of_cal(info->tdata, CALPOSITION_NONE);
-#endif
-		input_info(true, &client->dev, "%s: TSP calibration Pass\n", __func__);
-		snprintf(buff, sizeof(buff), "%s", "OK");
-		sec_cmd_set_cmd_result(sec, buff, (int)strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	} else {
-		input_info(true, &client->dev, "%s: TSP calibration Fail\n", __func__);
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec_cmd_set_cmd_result(sec, buff, (int)strnlen(buff, sizeof(buff)));
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	}
-
-	zt_power_control(info, POWER_OFF);
-	zt_power_control(info, POWER_ON_SEQUENCE);
-	mini_init_touch(info);
-
-	for (i = 0; i < 5; i++) {
-		write_cmd(client, ZT_CLEAR_INT_STATUS_CMD);
-		usleep_range(10, 10);
-	}
-
-	clear_report_data(info);
-
-	zt_ts_esd_timer_start(info);
-	enable_irq(info->irq);
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__,
-			sec->cmd_result, (int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-	return;
-}
-
-static void run_amp_check_read(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	struct tsp_raw_data *raw_data = info->raw_data;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int total_node = info->cap_info.y_node_num;
-	u16 min, max;
-	s32 i;
-	int ret;
-
-	zt_ts_esd_timer_stop(info);
-	sec_cmd_set_default_result(sec);
-
-	ret = ts_set_touchmode(TOUCH_AMP_CHECK_MODE);
-	if (ret < 0) {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		goto out;
-	}
-
-	get_raw_data(info, (u8 *)raw_data->amp_check_data, 1);
-	ts_set_touchmode(TOUCH_POINT_MODE);
-
-	min = 0xFFFF;
-	max = 0x0000;
-
-	for (i = 0; i < total_node; i++) {
-		if (raw_data->amp_check_data[i] < min)
-			min = raw_data->amp_check_data[i];
-
-		if (raw_data->amp_check_data[i] > max)
-			max = raw_data->amp_check_data[i];
-	}
-
-	input_info(true, &client->dev, "%s: amp check data min:%d, max:%d\n", __func__, min, max);
-
-	snprintf(buff, sizeof(buff), "%d,%d", min, max);
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-out:
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING) {
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "AMP_CHECK");
-	}
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strlen(sec->cmd_result));
-
-	zt_ts_esd_timer_start(info);
-	return;
-}
-
-static void dead_zone_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EDGE_SELECT, !sec->cmd_param[0]);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void spay_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	info->spay_enable = !!sec->cmd_param[0];
-
-	zt_set_lp_mode(info, ZT_SPONGE_MODE_SPAY, info->spay_enable);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void fod_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int ret;
-
-	sec_cmd_set_default_result(sec);
-
-	input_info(true, &info->client->dev, "%s: fod_enable:%d, short_mode:%d, strict mode:%d\n",
-			__func__, sec->cmd_param[0], sec->cmd_param[1],	sec->cmd_param[2]);
-
-	info->fod_enable = !!sec->cmd_param[0];
-	info->fod_mode_set = (sec->cmd_param[1] & 0x01) | ((sec->cmd_param[2] & 0x01) << 1);
-
-	zt_set_lp_mode(info, ZT_SPONGE_MODE_PRESS, info->fod_enable);
-	ret = ts_write_to_sponge(info, ZT_SPONGE_FOD_PROPERTY, (u8 *)&info->fod_mode_set, 2);
-	if (ret < 0)
-		input_err(true, &info->client->dev, "%s: Failed to write sponge\n", __func__);
-
-	input_info(true, &info->client->dev, "%s: %s, fast:%s, strict:%s, %02X\n",
-			__func__, sec->cmd_param[0] ? "on" : "off",
-			info->fod_mode_set & 1 ? "on" : "off",
-			info->fod_mode_set & 2 ? "on" : "off",
-			info->lpm_mode);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void fod_lp_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int val = sec->cmd_param[0];
-
-	sec_cmd_set_default_result(sec);
-
-	if (val) {
-		info->fod_lp_mode = 1;
-	} else {
-		info->fod_lp_mode = 0;
-	}
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void singletap_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	info->singletap_enable = !!sec->cmd_param[0];
-
-	zt_set_lp_mode(info, ZT_SPONGE_MODE_SINGLETAP, info->singletap_enable);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void aot_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	info->aot_enable = !!sec->cmd_param[0];
-
-	zt_set_lp_mode(info, ZT_SPONGE_MODE_DOUBLETAP_WAKEUP, info->aot_enable);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void aod_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	info->aod_enable = !!sec->cmd_param[0];
-
-	zt_set_lp_mode(info, ZT_SPONGE_MODE_AOD, info->aod_enable);
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void set_fod_rect(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int i;
-	int ret;
-
-	sec_cmd_set_default_result(sec);
-
-	input_info(true, &info->client->dev, "%s: start x:%d, start y:%d, end x:%d, end y:%d\n",
-			__func__, sec->cmd_param[0], sec->cmd_param[1],
-			sec->cmd_param[2], sec->cmd_param[3]);
-
-	for (i = 0; i < 4; i++)
-		info->fod_rect[i] = sec->cmd_param[i] & 0xFFFF;
-
-	ret = zt_set_fod_rect(info);
-	if (ret < 0) {
-		input_err(true, &info->client->dev, "%s: failed. ret: %d\n", __func__, ret);
-		goto error;
-	}
-	
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-
-error:
-	snprintf(buff, sizeof(buff), "NG");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-}
-
-static void set_aod_rect(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int i;
-	int ret;
-
-	sec_cmd_set_default_result(sec);
-
-	input_info(true, &info->client->dev, "%s: w:%d, h:%d, x:%d, y:%d\n",
-			__func__, sec->cmd_param[0], sec->cmd_param[1],
-			sec->cmd_param[2], sec->cmd_param[3]);
-
-	for (i = 0; i < 4; i++)
-		info->aod_rect[i] = sec->cmd_param[i];
-
-	ret = zt_set_aod_rect(info);
-	if (ret < 0) {
-		input_err(true, &info->client->dev, "%s: failed. ret: %d\n", __func__, ret);
-		goto error;
-	}
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-
-error:
-	snprintf(buff, sizeof(buff), "NG");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);		
-}
-
-static void get_wet_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u16 temp;
-
-	sec_cmd_set_default_result(sec);
-
-	mutex_lock(&info->work_lock);
-	read_data(client, ZT_DEBUG_REG, (u8 *)&temp, 2);
-	mutex_unlock(&info->work_lock);
-
-	input_info(true, &client->dev, "%s, %x\n", __func__, temp);
-
-	if (zinitix_bit_test(temp, DEF_DEVICE_STATUS_WATER_MODE))
-		temp = true;
-	else
-		temp = false;
-
-	snprintf(buff, sizeof(buff), "%u", temp);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "WET_MODE");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void glove_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	} else {
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_SENSITIVE_BIT, sec->cmd_param[0]);
-		snprintf(buff, sizeof(buff), "%s", "OK");
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void pocket_mode_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	} else {
-		info->pocket_enable = sec->cmd_param[0];
-
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_POCKET_MODE, info->pocket_enable);
-
-		snprintf(buff, sizeof(buff), "%s", "OK");
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-static void set_sip_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	} else {
-		mutex_lock(&info->power_init);
-		write_reg(client, ZT_SET_SIP_MODE, (u8)sec->cmd_param[0]);
-		mutex_unlock(&info->power_init);
-		snprintf(buff, sizeof(buff), "%s", "OK");
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	input_info(true, &client->dev, "%s: %s(%d)\n", __func__, sec->cmd_result,
-			(int)strnlen(sec->cmd_result, sizeof(sec->cmd_result)));
-
-	return;
-}
-
-static void get_crc_check(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u16 chip_check_sum = 0;
-
-	sec_cmd_set_default_result(sec);
-
-	if (read_data(info->client, ZT_CHECKSUM_RESULT,
-				(u8 *)&chip_check_sum, 2) < 0) {
-		input_err(true, &info->client->dev, "%s: read crc fail", __func__);
-		goto err_get_crc_check;
-	}
-
-	input_info(true, &info->client->dev, "%s: 0x%04X\n", __func__, chip_check_sum);
-
-	if (chip_check_sum != CORRECT_CHECK_SUM)
-		goto err_get_crc_check;
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-	return;
-
-err_get_crc_check:
-	snprintf(buff, sizeof(buff), "%s", "NG");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-	return;
-}
-
-static void run_test_vsync(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buf[64] = { 0 };
-	u16 data = 0;
-
-	sec_cmd_set_default_result(sec);
-
-	if (write_reg(info->client, ZT_POWER_STATE_FLAG, 1) != I2C_SUCCESS) {
-		input_err(true, &info->client->dev, "%s: Fail to set ZT_POWER_STATE_FLAG 1\n", __func__);
-		snprintf(buf, sizeof(buf), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		goto EXIT;
-	}
-
-	zt_delay(100);
-	if (read_data(info->client, ZT_VSYNC_TEST_RESULT, (u8 *)&data, 2) < 0) {
-		input_err(true, &info->client->dev, "%s: read crc fail", __func__);
-		snprintf(buf, sizeof(buf), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		goto EXIT;
-	}
-
-	input_info(true, &info->client->dev, "%s: result %d\n", __func__, data);
-
-	snprintf(buf, sizeof(buf), "%d", data);
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-EXIT:
-	if (write_reg(info->client, ZT_POWER_STATE_FLAG, 0) != I2C_SUCCESS)
-		input_err(true, &info->client->dev, "%s: Fail to set ZT_POWER_STATE_FLAG 0\n", __func__);
-
-	zt_delay(10);
-	
-	sec_cmd_set_cmd_result(sec, buf, strnlen(buf, sizeof(buf)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buf, strnlen(buf, sizeof(buf)), "VSYNC");
-}
-
-static void read_osc_value(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	int ret;
-	u16 data[2] = {0};
-	u32 osc_timer_val;
-
-	sec_cmd_set_default_result(sec);
-
-	ret = read_data(info->client, ZT_OSC_TIMER_LSB, (u8 *)&data[0], 2);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,"%s: fail read proximity threshold\n", __func__);
-		snprintf(buff, sizeof(buff), "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		goto ERROR;
-	}
-
-	ret = read_data(info->client, ZT_OSC_TIMER_MSB, (u8 *)&data[1], 2);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,"%s: fail read proximity threshold\n", __func__);
-		snprintf(buff, sizeof(buff), "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-		goto ERROR;
-	}
-
-	osc_timer_val = (data[1] << 16) | data[0];
-
-	input_info(true, &info->client->dev,
-					"%s: osc_timer_value %08X\n", __func__, osc_timer_val);
-
-	snprintf(buff, sizeof(buff), "%u,%u", osc_timer_val, osc_timer_val);
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-
-ERROR:
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	if (sec->cmd_all_factory_state == SEC_CMD_STATUS_RUNNING)
-		sec_cmd_set_cmd_result_all(sec, buff, strnlen(buff, sizeof(buff)), "OSC_DATA");
-	return;
-}
-
-static void factory_cmd_result_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-
-	sec->item_count = 0;
-	memset(sec->cmd_result_all, 0x00, SEC_CMD_RESULT_STR_LEN);
-
-	if (info->tsp_pwr_enabled == POWER_OFF) {
-		input_err(true, &info->client->dev, "%s: IC is power off\n", __func__);
-		sec->cmd_all_factory_state = SEC_CMD_STATUS_FAIL;
-		goto out;
-	}
-
-	sec->cmd_all_factory_state = SEC_CMD_STATUS_RUNNING;
-
-	get_chip_vendor(sec);
-	get_chip_name(sec);
-	get_fw_ver_bin(sec);
-	get_fw_ver_ic(sec);
-
-	run_dnd_read(sec);
-	run_dnd_v_gap_read(sec);
-	run_dnd_h_gap_read(sec);
-	run_cnd_read(sec);
-	run_selfdnd_read(sec);
-	run_selfdnd_h_gap_read(sec);
-	run_self_saturation_read(sec);
-	run_charge_pump_read(sec);
-	run_test_vsync(sec);
-	read_osc_value(sec);
-	run_amp_check_read(sec);
-
-#ifdef TCLM_CONCEPT
-	run_mis_cal_read(sec);
-#endif
-
-	sec->cmd_all_factory_state = SEC_CMD_STATUS_OK;
-
-out:
-	input_info(true, &client->dev, "%s: %d%s\n", __func__, sec->item_count,
-			sec->cmd_result_all);
-}
-
-static void check_connection(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[3] = { 0 };
-	u8 conn_check_val;
-	int ret;
-
-	sec_cmd_set_default_result(sec);
-
-	ret = read_data(client, ZT_CONNECTION_CHECK_REG, (u8 *)&conn_check_val, 1);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,"%s: fail read TSP connection value\n", __func__);
-		goto err_conn_check;
-	}
-
-	if (conn_check_val != 1)
-		goto err_conn_check;
-
-	snprintf(buff, sizeof(buff), "%s", "OK");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-	return;
-
-err_conn_check:
-	snprintf(buff, sizeof(buff), "%s", "NG");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-	return;
-}
-
-static void run_prox_intensity_read_all(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u16 prox_x_data, prox_y_data;
-	u16 threshold;
-	int ret;
-
-	sec_cmd_set_default_result(sec);
-
-	zt_ts_esd_timer_stop(info);
-	disable_irq(info->irq);
-	mutex_lock(&info->work_lock);
-
-	ret = read_data(client, ZT_PROXIMITY_XDATA, (u8 *)&prox_x_data, 2);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,"%s: fail read proximity x data\n", __func__);
-		goto READ_FAIL;
-	}
-
-	ret = read_data(client, ZT_PROXIMITY_YDATA, (u8 *)&prox_y_data, 2);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,"%s: fail read proximity y data\n", __func__);
-		goto READ_FAIL;
-	}
-
-	ret = read_data(client, ZT_PROXIMITY_THRESHOLD, (u8 *)&threshold, 2);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,"%s: fail read proximity threshold\n", __func__);
-		goto READ_FAIL;
-	}
-
-	mutex_unlock(&info->work_lock);
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-
-	snprintf(buff, sizeof(buff), "SUM_X:%d SUM_Y:%d THD_X:%d THD_Y:%d", prox_x_data, prox_y_data, threshold, threshold);
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-	return;
-
-READ_FAIL:
-	mutex_unlock(&info->work_lock);
-	enable_irq(info->irq);
-	zt_ts_esd_timer_start(info);
-
-	snprintf(buff, sizeof(buff), "%s", "NG");
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	input_info(true, &info->client->dev, "%s: %s\n", __func__, buff);
-	return;
-}
-
-static void ear_detect_enable(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] != 0 && sec->cmd_param[0] != 1 && sec->cmd_param[0] != 3) {
-		snprintf(buff, sizeof(buff), "%s", "NG");
-		sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	} else {
-		info->ed_enable = sec->cmd_param[0];
-
-		if (info->ed_enable == 3) {
-			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT, true);
-			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL, false);
-		} else if (info->ed_enable == 1) {
-			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT, false);
-			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL, true);
-		} else {
-			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT, false);
-			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL, false);
-		}
-
-		snprintf(buff, sizeof(buff), "%s", "OK");
-		sec->cmd_state = SEC_CMD_STATUS_OK;
-	}
-
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-
-	input_info(true, &client->dev, "%s, %s\n", __func__, sec->cmd_result);
-
-	return;
-}
-
-/*	for game mode 
-	byte[0]: Setting for the Game Mode with 240Hz scan rate
-		- 0: Disable
-		- 1: Enable
-
-	byte[1]: Vsycn mode
-		- 0: Normal 60
-		- 1: HS60
-		- 2: HS120
-		- 3: VSYNC 48
-		- 4: VSYNC 96 
-*/
-static void set_scan_rate(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	char tBuff[2] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1 ||
-			sec->cmd_param[1] < 0 || sec->cmd_param[1] > 4) {
-		input_err(true, &info->client->dev, "%s: not support param\n", __func__);
-		goto NG;
-	}
-
-	tBuff[0] = sec->cmd_param[0];
-	tBuff[1] = sec->cmd_param[1];
-
-	mutex_lock(&info->power_init);
-	if (write_reg(info->client, ZT_SET_SCANRATE_ENABLE, tBuff[0]) != I2C_SUCCESS) {
-		input_err(true, &info->client->dev,
-				"%s: failed to set scan mode enable\n", __func__);
-		mutex_unlock(&info->power_init);
-		goto NG;
-	}
-
-	if (write_reg(info->client, ZT_SET_SCANRATE, tBuff[1]) != I2C_SUCCESS) {
-		input_err(true, &info->client->dev,
-				"%s: failed to set scan rate\n", __func__);
-		mutex_unlock(&info->power_init);
-		goto NG;
-	}
-	mutex_unlock(&info->power_init);
-
-	input_info(true, &info->client->dev,
-					"%s: set scan rate %d %d\n", __func__, tBuff[0], tBuff[1]);
-
-	snprintf(buff, sizeof(buff), "OK");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-	return;
-
-NG:
-	snprintf(buff, sizeof(buff), "NG");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-}
-
-static void set_wirelesscharger_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		input_err(true, &info->client->dev, "%s: not support param\n", __func__);
-		goto NG;
-	}
-
-	mutex_lock(&info->power_init);
-	if (write_reg(info->client, ZT_SET_WIRELESSCHARGER_MODE, (u8)sec->cmd_param[0]) != I2C_SUCCESS) {
-		input_err(true, &info->client->dev,
-				"%s: failed to set scan mode enable\n", __func__);
-		mutex_unlock(&info->power_init);
-		goto NG;
-	}
-	mutex_unlock(&info->power_init);
-
-	input_info(true, &info->client->dev,
-					"%s: set wireless charger mode %d\n", __func__, sec->cmd_param[0]);
-
-	snprintf(buff, sizeof(buff), "OK");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-	return;
-
-NG:
-	snprintf(buff, sizeof(buff), "NG");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-}
-
-static void set_note_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		input_err(true, &info->client->dev, "%s: not support param\n", __func__);
-		goto NG;
-	}
-
-	mutex_lock(&info->power_init);
-	if (write_reg(info->client, ZT_SET_NOTE_MODE, (u8)sec->cmd_param[0]) != I2C_SUCCESS) {
-		input_err(true, &info->client->dev,
-				"%s: failed to set scan mode enable\n", __func__);
-		mutex_unlock(&info->power_init);
-		goto NG;
-	}
-	mutex_unlock(&info->power_init);
-
-	input_info(true, &info->client->dev,
-					"%s: set note mode %d\n", __func__, sec->cmd_param[0]);
-
-	snprintf(buff, sizeof(buff), "OK");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-	return;
-
-NG:
-	snprintf(buff, sizeof(buff), "NG");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-}
-
-static void set_game_mode(void *device_data)
-{
-	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	char tBuff[2] = { 0 };
-
-	sec_cmd_set_default_result(sec);
-
-	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
-		input_err(true, &info->client->dev, "%s: not support param\n", __func__);
-		goto NG;
-	}
-
-	tBuff[0] = sec->cmd_param[0];
-
-	mutex_lock(&info->power_init);
-	if (write_reg(info->client, ZT_SET_GAME_MODE, tBuff[0]) != I2C_SUCCESS) {
-		input_err(true, &info->client->dev,
-				"%s: failed to set scan mode enable\n", __func__);
-		mutex_unlock(&info->power_init);
-		goto NG;
-	}
-	mutex_unlock(&info->power_init);
-
-	input_info(true, &info->client->dev,
-					"%s: set game mode %d\n", __func__, tBuff[0]);
-
-	snprintf(buff, sizeof(buff), "OK");
-	sec->cmd_state = SEC_CMD_STATUS_OK;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-	return;
-
-NG:
-	snprintf(buff, sizeof(buff), "NG");
-	sec->cmd_state = SEC_CMD_STATUS_FAIL;
-	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
-	sec_cmd_set_cmd_exit(sec);
-}
-
-static ssize_t scrub_position_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	input_info(true, &client->dev, "%s: scrub_id: %d, X:%d, Y:%d \n", __func__,
-			info->scrub_id, info->scrub_x, info->scrub_y);
-
-	snprintf(buff, sizeof(buff), "%d %d %d", info->scrub_id, info->scrub_x, info->scrub_y);
-
-	info->scrub_id = 0;
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%s", buff);
-}
-
-static ssize_t sensitivity_mode_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	s16 i, value[TOUCH_SENTIVITY_MEASUREMENT_COUNT];
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	for (i = 0; i < TOUCH_SENTIVITY_MEASUREMENT_COUNT; i++) {
-		value[i] = info->sensitivity_data[i];
-	}
-
-	input_info(true, &info->client->dev, "%s: sensitivity mode,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", __func__,
-			value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7], value[8]);
-
-	snprintf(buff, sizeof(buff),"%d,%d,%d,%d,%d,%d,%d,%d,%d",
-			value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7], value[8]);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%s", buff);
-}
-
-static ssize_t sensitivity_mode_store(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t count)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	int ret;
-	unsigned long value = 0;
-
-	if (count > 2)
-		return -EINVAL;
-
-	ret = kstrtoul(buf, 10, &value);
-	if (ret != 0)
-		return ret;
-
-	if (info->tsp_pwr_enabled == POWER_OFF) {
-		input_err(true, &info->client->dev, "%s: power off in IC\n", __func__);
-		return 0;
-	}
-
-	zt_ts_esd_timer_stop(info);
-	input_err(true, &info->client->dev, "%s: enable:%ld\n", __func__, value);
-
-	if (value == 1) {
-		ts_set_touchmode(TOUCH_SENTIVITY_MEASUREMENT_MODE);
-		input_info(true, &info->client->dev, "%s: enable end\n", __func__);
-	} else {
-		ts_set_touchmode(TOUCH_POINT_MODE);
-		input_info(true, &info->client->dev, "%s: disable end\n", __func__);
-	}
-
-	zt_ts_esd_timer_start(info);
-	input_info(true, &info->client->dev, "%s: done\n", __func__);
-	return count;
-}
-
-static ssize_t fod_info_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	int ret;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	/* get fod information */
-	if (!info->fod_info_vi_trx[0] || !info->fod_info_vi_trx[1] || !info->fod_info_vi_data_len) {
-		ret = ts_read_from_sponge(info, ZT_SPONGE_FOD_INFO, info->fod_info_vi_trx, 3);
-		if (ret < 0) {
-			input_err(true, &info->client->dev,"%s: fail fod channel info.\n", __func__);
-			return ret;
-		}
-	}
-
-	info->fod_info_vi_data_len = info->fod_info_vi_trx[2];
-
-	input_info(true, &info->client->dev, "%s: %d,%d,%d\n", __func__,
-			info->fod_info_vi_trx[0], info->fod_info_vi_trx[1], info->fod_info_vi_data_len);
-
-	snprintf(buff, sizeof(buff), "%d,%d,%d,%d,%d",
-			info->fod_info_vi_trx[0], info->fod_info_vi_trx[1], info->fod_info_vi_data_len,
-			info->cap_info.x_node_num, info->cap_info.y_node_num);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%s", buff);
-}
-
-static ssize_t fod_pos_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	int i, ret;
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-
-	if (!info->fod_info_vi_data_len) {
-		input_err(true, &info->client->dev, "%s: not read fod_info yet\n", __func__);
-		return snprintf(buf, SEC_CMD_BUF_SIZE, "NG");
-	}
-
-	if (!info->fod_with_finger_packet) {
-		memset(info->fod_touch_vi_data, 0x00, info->fod_info_vi_data_len);
-		ret = ts_read_from_sponge(info, ZT_SPONGE_FOD_POSITION,
-						info->fod_touch_vi_data, info->fod_info_vi_data_len);
-		if (ret < 0) {
-			input_err(true, &info->client->dev, "%s: fail fod data read error.\n", __func__);
-			return snprintf(buf, SEC_CMD_BUF_SIZE, "NG");
-		}
-	}
-
-	for (i = 0; i < info->fod_info_vi_data_len; i++) {
-		snprintf(buff, 3, "%02X", info->fod_touch_vi_data[i]);
-		strlcat(buf, buff, SEC_CMD_BUF_SIZE);
-	}
-
-	return strlen(buf);
-}
-
-static ssize_t aod_active_area(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: top:%d, edge:%d, bottom:%d\n",
-			__func__, info->aod_active_area[0], info->aod_active_area[1], info->aod_active_area[2]);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%d,%d,%d", info->aod_active_area[0], info->aod_active_area[1], info->aod_active_area[2]);
-}
-
-static ssize_t read_ito_check_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: %02X%02X%02X%02X\n",
-			__func__, info->ito_test[0], info->ito_test[1],
-			info->ito_test[2], info->ito_test[3]);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%02X%02X%02X%02X",
-			info->ito_test[0], info->ito_test[1],
-			info->ito_test[2], info->ito_test[3]);
-}
-
-static ssize_t read_wet_mode_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: %d\n", __func__,info->wet_count);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%d", info->wet_count);
-}
-
-static ssize_t clear_wet_mode_store(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t count)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	info->wet_count = 0;
-
-	input_info(true, &info->client->dev, "%s: clear\n", __func__);
-
-	return count;
-}
-
-static ssize_t read_multi_count_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: %d\n", __func__,
-			info->multi_count);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%d", info->multi_count);
-}
-
-static ssize_t clear_multi_count_store(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t count)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	info->multi_count = 0;
-
-	input_info(true, &info->client->dev, "%s: clear\n", __func__);
-
-	return count;
-}
-
-static ssize_t read_comm_err_count_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: %d\n", __func__,
-			info->comm_err_count);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%d", info->comm_err_count);
-}
-
-static ssize_t clear_comm_err_count_store(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t count)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	info->comm_err_count = 0;
-
-	input_info(true, &info->client->dev, "%s: clear\n", __func__);
-
-	return count;
-}
-
-static ssize_t read_module_id_show(struct device *dev,
-		struct device_attribute *devattr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s\n", __func__);
-#ifdef TCLM_CONCEPT
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "ZI%02X%02x%c%01X%04X\n",
-			info->cap_info.reg_data_version, info->test_result.data[0],
-			info->tdata->tclm_string[info->tdata->nvdata.cal_position].s_name,
-			info->tdata->nvdata.cal_count & 0xF, info->tdata->nvdata.tune_fix_ver);
-#else
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "ZI%02X\n",
-			info->cap_info.reg_data_version);
-#endif
-}
-
-static ssize_t prox_power_off_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: %ld\n", __func__,
-			info->prox_power_off);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%ld", info->prox_power_off);
-}
-
-static ssize_t prox_power_off_store(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t count)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	int ret;
-	unsigned long value = 0;
-
-	ret = kstrtoul(buf, 10, &value);
-	if (ret != 0)
-		return ret;
-
-	input_info(true, &info->client->dev, "%s: enable:%ld\n", __func__, value);
-	info->prox_power_off = value;
-
-	return count;
-}
-
-/*
- * read_support_feature function
- * returns the bit combination of specific feature that is supported.
- */
-static ssize_t read_support_feature(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	struct i2c_client *client = info->client;
-
-	char buff[SEC_CMD_STR_LEN] = { 0 };
-	u32 feature = 0;
-
-	if (info->pdata->support_aot)
-		feature |= INPUT_FEATURE_ENABLE_SETTINGS_AOT;
-	if (info->pdata->support_open_short_test)
-		feature |= INPUT_FEATURE_SUPPORT_OPEN_SHORT_TEST;
-
-	snprintf(buff, sizeof(buff), "%d", feature);
-	input_info(true, &client->dev, "%s: %s%s%s\n", __func__, buff,
-			feature & INPUT_FEATURE_ENABLE_SETTINGS_AOT ? " aot" : "",
-			feature & INPUT_FEATURE_SUPPORT_OPEN_SHORT_TEST ? " openshort" : "");
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%s\n", buff);
-}
-
-/** for protos **/
-static ssize_t protos_event_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: %d\n", __func__,
-			info->hover_event);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "%d", info->hover_event != 3 ? 0 : 3);
-}
-
-static ssize_t protos_event_store(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t count)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	u8 data;
-	int ret;
-
-	ret = kstrtou8(buf, 10, &data);
-	if (ret < 0)
-		return ret;
-
-	input_info(true, &info->client->dev, "%s: %d\n", __func__, data);
-
-	if (data != 0 && data != 1 && data != 3) {
-		input_err(true, &info->client->dev, "%s: incorrect data\n", __func__);
-		return -EINVAL;
-	}
-
-	info->ed_enable = data;
-
-	if (info->ed_enable == 3) {
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT, true);
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL, false);
-	} else if (info->ed_enable == 1) {
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT, false);
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL, true);
-	} else {
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT, false);
-		zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL, false);
-	}
-
-	return count;
-}
-
-#if !defined(CONFIG_SAMSUNG_PRODUCT_SHIP)
-static u16 ts_get_touch_reg(u16 addr)
-{
-	int ret = 1;
-	u16 reg_value;
-
-	disable_irq(misc_info->irq);
-
-	mutex_lock(&misc_info->work_lock);
-	if (misc_info->work_state != NOTHING) {
-		input_info(true, &misc_info->client->dev, "other process occupied.. (%d)\n",
-				misc_info->work_state);
-		enable_irq(misc_info->irq);
-		mutex_unlock(&misc_info->work_lock);
-		return -1;
-	}
-	misc_info->work_state = SET_MODE;
-
-	write_reg(misc_info->client, 0x0A, 0x0A);
-	usleep_range(20 * 1000, 20 * 1000);
-	write_reg(misc_info->client, 0x0A, 0x0A);
-
-	ret = read_data(misc_info->client, addr, (u8 *)&reg_value, 2);
-	if (ret < 0) {
-		input_err(true, &misc_info->client->dev,"%s: fail read touch reg\n", __func__);
-	}
-
-	misc_info->work_state = NOTHING;
-	enable_irq(misc_info->irq);
-	mutex_unlock(&misc_info->work_lock);
-
-	return reg_value;
-}
-
-static void ts_set_touch_reg(u16 addr, u16 value)
-{
-	disable_irq(misc_info->irq);
-
-	mutex_lock(&misc_info->work_lock);
-	if (misc_info->work_state != NOTHING) {
-		input_info(true, &misc_info->client->dev, "other process occupied.. (%d)\n",
-				misc_info->work_state);
-		enable_irq(misc_info->irq);
-		mutex_unlock(&misc_info->work_lock);
-		return;
-	}
-	misc_info->work_state = SET_MODE;
-
-	write_reg(misc_info->client, 0x0A, 0x0A);
-	usleep_range(20 * 1000, 20 * 1000);
-	write_reg(misc_info->client, 0x0A, 0x0A);
-
-	if (write_reg(misc_info->client, addr, value) != I2C_SUCCESS)
-		input_err(true, &misc_info->client->dev,"%s: fail write touch reg\n", __func__);
-
-	misc_info->work_state = NOTHING;
-	enable_irq(misc_info->irq);
-	mutex_unlock(&misc_info->work_lock);
-}
-
-static ssize_t read_reg_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	input_info(true, &info->client->dev, "%s: 0x%x\n", __func__,
-			info->store_reg_data);
-
-	return snprintf(buf, SEC_CMD_BUF_SIZE, "0x%x", info->store_reg_data);
-}
-
-static ssize_t store_read_reg(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t size)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	u32 buff[2] = {0, }; //addr, size
-	int ret;
-
-	ret = sscanf(buf, "0x%x,0x%x", &buff[0], &buff[1]);
-	if (ret != 2) {
-		input_err(true, &info->client->dev,
-				"%s: failed read params[0x%x]\n", __func__, ret);
-		return -EINVAL;
-	}
-
-	if (buff[1] != 1 && buff[1] != 2) {
-		input_err(true, &info->client->dev,
-				"%s: incorrect byte length [0x%x]\n", __func__, buff[1]);
-		return -EINVAL;
-	}
-
-	info->store_reg_data = ts_get_touch_reg((u16)buff[0]);
-
-	if (buff[1] == 1)
-		info->store_reg_data = info->store_reg_data & 0x00FF;
-
-	input_info(true, &info->client->dev,
-			"%s: read touch reg [addr:0x%x][data:0x%x]\n",
-			__func__, buff[0], info->store_reg_data);
-
-	return size;
-}
-
-static ssize_t store_write_reg(struct device *dev,
-		struct device_attribute *attr,
-		const char *buf, size_t size)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	int buff[3];
-	int ret;
-
-	ret = sscanf(buf, "0x%x,0x%x,0x%x", &buff[0], &buff[1], &buff[2]);
-	if (ret != 3) {
-		input_err(true, &info->client->dev,
-				"%s: failed read params[0x%x]\n", __func__, ret);
-		return -EINVAL;
-	}
-
-	if (buff[1] != 1 && buff[1] != 2) {
-		input_err(true, &info->client->dev,
-				"%s: incorrect byte length [0x%x]\n", __func__, buff[1]);
-		return -EINVAL;
-	}
-
-	if (buff[1] == 1)
-		buff[2] = buff[2] & 0x00FF;
-
-	ts_set_touch_reg((u16)buff[0], (u16)buff[2]);
-	input_info(true, &info->client->dev,
-			"%s: write touch reg [addr:0x%x][byte:0x%x][data:0x%x]\n",
-			__func__, buff[0], buff[1], buff[2]);
-
-	return size;
-}
-#endif
-static ssize_t get_lp_dump(struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct sec_cmd_data *sec = dev_get_drvdata(dev);
-	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-
-	u8 sponge_data[10] = {0, };
-	u16 current_index;
-	u8 dump_format, dump_num;
-	u16 dump_start, dump_end;
-	int i;
-
-	if (info->tsp_pwr_enabled == POWER_OFF) {
-		input_err(true, &info->client->dev, "%s: Touch is stopped!\n", __func__);
-		return snprintf(buf, SEC_CMD_BUF_SIZE, "TSP turned off");
-	}
-
-	if (info->work_state == ESD_TIMER) {
-		input_err(true, &info->client->dev, "%s: Reset is ongoing!\n", __func__);
-		return snprintf(buf, SEC_CMD_BUF_SIZE, "Reset is ongoing");
-	}
-
-	disable_irq(info->irq);
-	ts_read_from_sponge(info, ZT_SPONGE_DUMP_FORMAT, (u8*)sponge_data, 4);
-
-	dump_format = sponge_data[0];
-	dump_num = sponge_data[1];
-	dump_start = ZT_SPONGE_DUMP_START;
-	dump_end = dump_start + (dump_format * (dump_num - 1));
-
-	current_index = (sponge_data[3] & 0xFF) << 8 | (sponge_data[2] & 0xFF);
-	if (current_index > dump_end || current_index < dump_start) {
-		input_err(true, &info->client->dev,
-				"Failed to Sponge LP log %d\n", current_index);
-		snprintf(buf, SEC_CMD_BUF_SIZE,
-				"NG, Failed to Sponge LP log, current_index=%d",
-				current_index);
-		goto out;
-	}
-
-	input_info(true, &info->client->dev, "%s: DEBUG format=%d, num=%d, start=%d, end=%d, current_index=%d\n",
-				__func__, dump_format, dump_num, dump_start, dump_end, current_index);
-
-	for (i = dump_num - 1 ; i >= 0 ; i--) {
-		u16 data0, data1, data2, data3, data4;
-		char buff[30] = {0, };
-		u16 sponge_addr;
-
-		if (current_index < (dump_format * i))
-			sponge_addr = (dump_format * dump_num) + current_index - (dump_format * i);
-		else
-			sponge_addr = current_index - (dump_format * i);
-
-		if (sponge_addr < dump_start)
-			sponge_addr += (dump_format * dump_num);
-
-		ts_read_from_sponge(info, sponge_addr, (u8*)sponge_data, dump_format);
-
-		data0 = (sponge_data[1] & 0xFF) << 8 | (sponge_data[0] & 0xFF);
-		data1 = (sponge_data[3] & 0xFF) << 8 | (sponge_data[2] & 0xFF);
-		data2 = (sponge_data[5] & 0xFF) << 8 | (sponge_data[4] & 0xFF);
-		data3 = (sponge_data[7] & 0xFF) << 8 | (sponge_data[6] & 0xFF);
-		data4 = (sponge_data[9] & 0xFF) << 8 | (sponge_data[8] & 0xFF);
-
-		if (data0 || data1 || data2 || data3 || data4) {
-			if (dump_format == 10) {
-				snprintf(buff, sizeof(buff),
-						"%d: %04x%04x%04x%04x%04x\n",
-						sponge_addr, data0, data1, data2, data3, data4);
-			} else {
-				snprintf(buff, sizeof(buff),
-						"%d: %04x%04x%04x%04x\n",
-						sponge_addr, data0, data1, data2, data3);
-			}
-			strlcat(buf, buff, PAGE_SIZE);
-		}
-	}
-
-out:
-	enable_irq(info->irq);
-	return strlen(buf);
-}
-
-static DEVICE_ATTR(scrub_pos, S_IRUGO, scrub_position_show, NULL);
-static DEVICE_ATTR(sensitivity_mode, S_IRUGO | S_IWUSR | S_IWGRP, sensitivity_mode_show, sensitivity_mode_store);
-static DEVICE_ATTR(ito_check, S_IRUGO | S_IWUSR | S_IWGRP, read_ito_check_show, clear_wet_mode_store);
-static DEVICE_ATTR(wet_mode, S_IRUGO | S_IWUSR | S_IWGRP, read_wet_mode_show, clear_wet_mode_store);
-static DEVICE_ATTR(comm_err_count, S_IRUGO | S_IWUSR | S_IWGRP, read_comm_err_count_show, clear_comm_err_count_store);
-static DEVICE_ATTR(multi_count, S_IRUGO | S_IWUSR | S_IWGRP, read_multi_count_show, clear_multi_count_store);
-static DEVICE_ATTR(module_id, S_IRUGO, read_module_id_show, NULL);
-static DEVICE_ATTR(prox_power_off, S_IRUGO | S_IWUSR | S_IWGRP, prox_power_off_show, prox_power_off_store);
-static DEVICE_ATTR(support_feature, S_IRUGO, read_support_feature, NULL);
-static DEVICE_ATTR(virtual_prox, S_IRUGO | S_IWUSR | S_IWGRP, protos_event_show, protos_event_store);
-static DEVICE_ATTR(fod_info, S_IRUGO, fod_info_show, NULL);
-static DEVICE_ATTR(fod_pos, S_IRUGO, fod_pos_show, NULL);
-static DEVICE_ATTR(aod_active_area, 0444, aod_active_area, NULL);
-#if !defined(CONFIG_SAMSUNG_PRODUCT_SHIP)
-static DEVICE_ATTR(read_reg_data, S_IRUGO | S_IWUSR | S_IWGRP, read_reg_show, store_read_reg);
-static DEVICE_ATTR(write_reg_data, S_IWUSR | S_IWGRP, NULL, store_write_reg);
-#endif
-static DEVICE_ATTR(get_lp_dump, 0444, get_lp_dump, NULL);
-
-static struct attribute *touchscreen_attributes[] = {
-	&dev_attr_scrub_pos.attr,
-	&dev_attr_sensitivity_mode.attr,
-	&dev_attr_ito_check.attr,
-	&dev_attr_wet_mode.attr,
-	&dev_attr_multi_count.attr,
-	&dev_attr_comm_err_count.attr,
-	&dev_attr_module_id.attr,
-	&dev_attr_prox_power_off.attr,
-	&dev_attr_support_feature.attr,
-	&dev_attr_virtual_prox.attr,
-	&dev_attr_fod_info.attr,
-	&dev_attr_fod_pos.attr,
-#if !defined(CONFIG_SAMSUNG_PRODUCT_SHIP)
-	&dev_attr_read_reg_data.attr,
-	&dev_attr_write_reg_data.attr,
-#endif
-	&dev_attr_get_lp_dump.attr,
-	&dev_attr_aod_active_area.attr,
-	NULL,
-};
-
-static struct attribute_group touchscreen_attr_group = {
-	.attrs = touchscreen_attributes,
-};
-
-static struct sec_cmd sec_cmds[] = {
-	{SEC_CMD("fw_update", fw_update),},
-	{SEC_CMD("get_fw_ver_bin", get_fw_ver_bin),},
-	{SEC_CMD("get_fw_ver_ic", get_fw_ver_ic),},
-	{SEC_CMD("get_checksum_data", get_checksum_data),},
-	{SEC_CMD("get_threshold", get_threshold),},
-	{SEC_CMD("get_module_vendor", get_module_vendor),},
-	{SEC_CMD("get_chip_vendor", get_chip_vendor),},
-	{SEC_CMD("get_chip_name", get_chip_name),},
-	{SEC_CMD("get_x_num", get_x_num),},
-	{SEC_CMD("get_y_num", get_y_num),},
-
-	/* vendor dependant command */
-	{SEC_CMD("run_cnd_read", run_cnd_read),},
-	{SEC_CMD("run_cnd_read_all", run_cnd_read_all),},
-	{SEC_CMD("run_dnd_read", run_dnd_read),},
-	{SEC_CMD("run_dnd_read_all", run_dnd_read_all),},
-	{SEC_CMD("run_dnd_v_gap_read", run_dnd_v_gap_read),},
-	{SEC_CMD("run_dnd_v_gap_read_all", run_dnd_v_gap_read_all),},
-	{SEC_CMD("run_dnd_h_gap_read", run_dnd_h_gap_read),},
-	{SEC_CMD("run_dnd_h_gap_read_all", run_dnd_h_gap_read_all),},
-	{SEC_CMD("run_selfdnd_read", run_selfdnd_read),},
-	{SEC_CMD("run_selfdnd_read_all", run_selfdnd_read_all),},
-	{SEC_CMD("run_self_saturation_read", run_self_saturation_read),},	/* self_saturation_rx */
-	{SEC_CMD("run_self_saturation_read_all", run_ssr_read_all),},
-	{SEC_CMD("run_selfdnd_h_gap_read", run_selfdnd_h_gap_read),},
-	{SEC_CMD("run_selfdnd_h_gap_read_all", run_selfdnd_h_gap_read_all),},
-	{SEC_CMD("run_trx_short_test", run_trx_short_test),},
-	{SEC_CMD("run_jitter_test", run_jitter_test),},
-	{SEC_CMD("run_charge_pump_read", run_charge_pump_read),},
-	{SEC_CMD("run_mis_cal_read", run_mis_cal_read),},
-	{SEC_CMD("run_factory_miscalibration", run_factory_miscalibration),},
-	{SEC_CMD("run_mis_cal_read_all", run_mis_cal_read_all),},
-	{SEC_CMD_H("touch_aging_mode", touch_aging_mode),},
-#ifdef TCLM_CONCEPT
-	{SEC_CMD("get_pat_information", get_pat_information),},
-	{SEC_CMD("get_tsp_test_result", get_tsp_test_result),},
-	{SEC_CMD("set_tsp_test_result", set_tsp_test_result),},
-	{SEC_CMD("increase_disassemble_count", increase_disassemble_count),},
-	{SEC_CMD("get_disassemble_count", get_disassemble_count),},
-#endif
-	{SEC_CMD("run_cs_raw_read_all", run_cs_raw_read_all),},
-	{SEC_CMD("run_cs_delta_read_all", run_cs_delta_read_all),},
-	{SEC_CMD("run_force_calibration", run_ref_calibration),},
-	{SEC_CMD("run_amp_check_read", run_amp_check_read),},
-	{SEC_CMD("clear_reference_data", clear_reference_data),},
-	{SEC_CMD("dead_zone_enable", dead_zone_enable),},
-	{SEC_CMD("set_grip_data", set_grip_data),},
-	{SEC_CMD_H("set_touchable_area", set_touchable_area),},
-	{SEC_CMD_H("clear_cover_mode", clear_cover_mode),},
-	{SEC_CMD_H("spay_enable", spay_enable),},
-	{SEC_CMD("fod_enable", fod_enable),},
-	{SEC_CMD_H("fod_lp_mode", fod_lp_mode),},
-	{SEC_CMD("set_fod_rect", set_fod_rect),},
-	{SEC_CMD_H("singletap_enable", singletap_enable),},
-	{SEC_CMD_H("aot_enable", aot_enable),},
-	{SEC_CMD_H("aod_enable", aod_enable),},
-	{SEC_CMD("set_aod_rect", set_aod_rect),},
-	{SEC_CMD("get_wet_mode", get_wet_mode),},
-	{SEC_CMD_H("glove_mode", glove_mode),},
-	{SEC_CMD_H("pocket_mode_enable", pocket_mode_enable),},
-	{SEC_CMD("get_crc_check", get_crc_check),},
-	{SEC_CMD("run_test_vsync", run_test_vsync),},	
-	{SEC_CMD("factory_cmd_result_all", factory_cmd_result_all),},
-	{SEC_CMD("check_connection", check_connection),},
-	{SEC_CMD("run_prox_intensity_read_all", run_prox_intensity_read_all),},
-	{SEC_CMD_H("ear_detect_enable", ear_detect_enable),},
-	{SEC_CMD_H("set_scan_rate", set_scan_rate),},
-	{SEC_CMD_H("set_wirelesscharger_mode", set_wirelesscharger_mode),},
-	{SEC_CMD_H("set_note_mode", set_note_mode),},
-	{SEC_CMD_H("set_game_mode", set_game_mode),},
-	{SEC_CMD("read_osc_value", read_osc_value),},
-	{SEC_CMD_H("set_sip_mode", set_sip_mode),},
-	{SEC_CMD("not_support_cmd", not_support_cmd),},
-};
-
-static int init_sec_factory(struct zt_ts_info *info)
-{
-	struct tsp_raw_data *raw_data;
-	int ret;
-
-	raw_data = kzalloc(sizeof(struct tsp_raw_data), GFP_KERNEL);
-	if (unlikely(!raw_data)) {
-		input_err(true, &info->client->dev, "%s: Failed to allocate memory\n",
-				__func__);
-		ret = -ENOMEM;
-
-		goto err_alloc;
-	}
-
-	ret = sec_cmd_init(&info->sec, sec_cmds,
-			ARRAY_SIZE(sec_cmds), SEC_CLASS_DEVT_TSP);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,
-				"%s: Failed to sec_cmd_init\n", __func__);
-		goto err_init_cmd;
-	}
-
-	ret = sysfs_create_group(&info->sec.fac_dev->kobj,
-			&touchscreen_attr_group);
-	if (ret < 0) {
-		input_err(true, &info->client->dev,
-				"%s: FTS Failed to create sysfs attributes\n", __func__);
-		goto err_create_sysfs;
-	}
-
-	ret = sysfs_create_link(&info->sec.fac_dev->kobj,
-			&info->input_dev->dev.kobj, "input");
-	if (ret < 0) {
-		input_err(true, &info->client->dev, "%s: Failed to create link\n", __func__);
-		goto err_create_sysfs;
-	}
-
-	info->raw_data = raw_data;
-
-	return ret;
-
-err_create_sysfs:
-err_init_cmd:
-	kfree(raw_data);
-err_alloc:
-
-	return ret;
-}
-
-#ifdef USE_MISC_DEVICE
-static int ts_misc_fops_open(struct inode *inode, struct file *filp)
-{
-	return 0;
-}
-
-static int ts_misc_fops_close(struct inode *inode, struct file *filp)
-{
-	return 0;
-}
-
-static long ts_misc_fops_ioctl(struct file *filp,
-		unsigned int cmd, unsigned long arg)
-{
-	struct raw_ioctl raw_ioctl;
-	u8 *u8Data;
-	int ret = 0;
-	size_t sz = 0;
-	u16 mode;
-	struct reg_ioctl reg_ioctl;
-	u16 val;
-	int nval = 0;
-#ifdef CONFIG_COMPAT
-	void __user *argp = compat_ptr(arg);
-#else
-	void __user *argp = (void __user *)arg;
-#endif
-
-	if (misc_info == NULL) {
-		pr_err("%s %s misc device NULL?\n", SECLOG, __func__);
-		return -1;
-	}
-
-	switch (cmd) {
-	case TOUCH_IOCTL_GET_DEBUGMSG_STATE:
-		ret = m_ts_debug_mode;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_SET_DEBUGMSG_STATE:
-		if (copy_from_user(&nval, argp, sizeof(nval))) {
-			input_err(true, &misc_info->client->dev, "%s: error : copy_from_user\n", __func__);
-			return -1;
-		}
-		if (nval)
-			input_info(true, &misc_info->client->dev, "[zinitix_touch] on debug mode (%d)\n", nval);
-		else
-			input_info(true, &misc_info->client->dev, "[zinitix_touch] off debug mode (%d)\n", nval);
-		m_ts_debug_mode = nval;
-		break;
-
-	case TOUCH_IOCTL_GET_CHIP_REVISION:
-		ret = misc_info->cap_info.ic_revision;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_GET_FW_VERSION:
-		ret = misc_info->cap_info.fw_version;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_GET_REG_DATA_VERSION:
-		ret = misc_info->cap_info.reg_data_version;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_VARIFY_UPGRADE_SIZE:
-		if (copy_from_user(&sz, argp, sizeof(size_t)))
-			return -1;
-		if (misc_info->cap_info.ic_fw_size != sz) {
-			input_info(true, &misc_info->client->dev, "%s: firmware size error\n", __func__);
-			return -1;
-		}
-		break;
-
-	case TOUCH_IOCTL_GET_X_RESOLUTION:
-		ret = misc_info->pdata->x_resolution;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_GET_Y_RESOLUTION:
-		ret = misc_info->pdata->y_resolution;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_GET_X_NODE_NUM:
-		ret = misc_info->cap_info.x_node_num;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_GET_Y_NODE_NUM:
-		ret = misc_info->cap_info.y_node_num;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_GET_TOTAL_NODE_NUM:
-		ret = misc_info->cap_info.total_node_num;
-		if (copy_to_user(argp, &ret, sizeof(ret)))
-			return -1;
-		break;
-
-	case TOUCH_IOCTL_HW_CALIBRAION:
-		ret = -1;
-		disable_irq(misc_info->irq);
-		mutex_lock(&misc_info->work_lock);
-		if (misc_info->work_state != NOTHING) {
-			input_info(true, &misc_info->client->dev, "[zinitix_touch]: other process occupied.. (%d)\r\n",
-					misc_info->work_state);
-			mutex_unlock(&misc_info->work_lock);
-			return -1;
-		}
-		misc_info->work_state = HW_CALIBRAION;
-		zt_delay(100);
-
-		/* h/w calibration */
-		if (ts_hw_calibration(misc_info) == true) {
-			ret = 0;
-#ifdef TCLM_CONCEPT
-			sec_tclm_root_of_cal(misc_info->tdata, CALPOSITION_TESTMODE);
-			sec_execute_tclm_package(misc_info->tdata, 1);
-			sec_tclm_root_of_cal(misc_info->tdata, CALPOSITION_NONE);
-#endif
-		}
-
-		mode = misc_info->touch_mode;
-		if (write_reg(misc_info->client,
-					ZT_TOUCH_MODE, mode) != I2C_SUCCESS) {
-			input_info(true, &misc_info->client->dev, "[zinitix_touch]: failed to set touch mode %d.\n",
-					mode);
-			goto fail_hw_cal;
-		}
-
-		if (write_cmd(misc_info->client,
-					ZT_SWRESET_CMD) != I2C_SUCCESS)
-			goto fail_hw_cal;
-
-		enable_irq(misc_info->irq);
-		misc_info->work_state = NOTHING;
-		mutex_unlock(&misc_info->work_lock);
-		return ret;
-fail_hw_cal:
-		enable_irq(misc_info->irq);
-		misc_info->work_state = NOTHING;
-		mutex_unlock(&misc_info->work_lock);
-		return -1;
-
-	case TOUCH_IOCTL_SET_RAW_DATA_MODE:
-		if (misc_info == NULL) {
-			pr_err("%s %s misc device NULL?\n", SECLOG, __func__);
-			return -1;
-		}
-		if (copy_from_user(&nval, argp, sizeof(nval))) {
-			input_info(true, &misc_info->client->dev, "%s: error : copy_from_user\n", __func__);
-			misc_info->work_state = NOTHING;
-			return -1;
-		}
-		ts_set_touchmode((u16)nval);
-
-		return 0;
-
-	case TOUCH_IOCTL_GET_REG:
-		if (misc_info == NULL) {
-			pr_err("%s %s misc device NULL?\n", SECLOG, __func__);
-			return -1;
-		}
-		mutex_lock(&misc_info->work_lock);
-		if (misc_info->work_state != NOTHING) {
-			input_info(true, &misc_info->client->dev, "[zinitix_touch]:other process occupied.. (%d)\n",
-					misc_info->work_state);
-			mutex_unlock(&misc_info->work_lock);
-			return -1;
-		}
-
-		misc_info->work_state = SET_MODE;
-
-		if (copy_from_user(&reg_ioctl, argp, sizeof(struct reg_ioctl))) {
-			misc_info->work_state = NOTHING;
-			mutex_unlock(&misc_info->work_lock);
-			input_info(true, &misc_info->client->dev, "%s: error : copy_from_user\n", __func__);
-			return -1;
-		}
-
-		if (read_data(misc_info->client,
-					(u16)reg_ioctl.addr, (u8 *)&val, 2) < 0)
-			ret = -1;
-
-		nval = (int)val;
-
-#ifdef CONFIG_COMPAT
-		if (copy_to_user(compat_ptr(reg_ioctl.val), (u8 *)&nval, 4)) {
-#else
-		if (copy_to_user((void __user *)(reg_ioctl.val), (u8 *)&nval, 4)) {
-#endif
-			misc_info->work_state = NOTHING;
-			mutex_unlock(&misc_info->work_lock);
-			input_info(true, &misc_info->client->dev, "%s: error : copy_to_user\n", __func__);
-			return -1;
-		}
-
-		input_info(true, &misc_info->client->dev, "%s read : reg addr = 0x%x, val = 0x%x\n", __func__,
-				reg_ioctl.addr, nval);
-
-		misc_info->work_state = NOTHING;
-		mutex_unlock(&misc_info->work_lock);
-		return ret;
-
-		case TOUCH_IOCTL_SET_REG:
-
-		mutex_lock(&misc_info->work_lock);
-		if (misc_info->work_state != NOTHING) {
-			input_info(true, &misc_info->client->dev, "[zinitix_touch]: other process occupied.. (%d)\n",
-					misc_info->work_state);
-			mutex_unlock(&misc_info->work_lock);
-			return -1;
-		}
-
-		misc_info->work_state = SET_MODE;
-		if (copy_from_user(&reg_ioctl,
-					argp, sizeof(struct reg_ioctl))) {
-			misc_info->work_state = NOTHING;
-			mutex_unlock(&misc_info->work_lock);
-			input_info(true, &misc_info->client->dev, "%s: error : copy_from_user(1)\n", __func__);
-			return -1;
-		}
-
-#ifdef CONFIG_COMPAT
-		if (copy_from_user(&val, compat_ptr(reg_ioctl.val), sizeof(val))) {
-#else
-		if (copy_from_user(&val,(void __user *)(reg_ioctl.val), sizeof(val))) {
-#endif
-			misc_info->work_state = NOTHING;
-			mutex_unlock(&misc_info->work_lock);
-			input_info(true, &misc_info->client->dev, "%s: error : copy_from_user(2)\n", __func__);
-			return -1;
-		}
-
-		if (write_reg(misc_info->client,
-					(u16)reg_ioctl.addr, val) != I2C_SUCCESS)
-			ret = -1;
-
-		input_info(true, &misc_info->client->dev, "%s write : reg addr = 0x%x, val = 0x%x\r\n", __func__,
-				reg_ioctl.addr, val);
-		misc_info->work_state = NOTHING;
-		mutex_unlock(&misc_info->work_lock);
-		return ret;
-
-		case TOUCH_IOCTL_DONOT_TOUCH_EVENT:
-
-		if (misc_info == NULL) {
-			pr_err("%s %s misc device NULL?\n", SECLOG, __func__);
-			return -1;
-		}
-		mutex_lock(&misc_info->work_lock);
-		if (misc_info->work_state != NOTHING) {
-			input_info(true, &misc_info->client->dev, "[zinitix_touch]: other process occupied.. (%d)\r\n",
-					misc_info->work_state);
-			mutex_unlock(&misc_info->work_lock);
-			return -1;
-		}
-
-		misc_info->work_state = SET_MODE;
-		if (write_reg(misc_info->client,
-					ZT_INT_ENABLE_FLAG, 0) != I2C_SUCCESS)
-			ret = -1;
-		input_info(true, &misc_info->client->dev, "%s write : reg addr = 0x%x, val = 0x0\r\n", __func__,
-				ZT_INT_ENABLE_FLAG);
-
-		misc_info->work_state = NOTHING;
-		mutex_unlock(&misc_info->work_lock);
-		return ret;
-
-		case TOUCH_IOCTL_SEND_SAVE_STATUS:
-		if (misc_info == NULL) {
-			pr_err("%s %s misc device NULL?\n", SECLOG, __func__);
-			return -1;
-		}
-		mutex_lock(&misc_info->work_lock);
-		if (misc_info->work_state != NOTHING) {
-			input_info(true, &misc_info->client->dev, "[zinitix_touch]: other process occupied.." \
-					"(%d)\r\n", misc_info->work_state);
-			mutex_unlock(&misc_info->work_lock);
-			return -1;
-		}
-		misc_info->work_state = SET_MODE;
-		ret = 0;
-		write_reg(misc_info->client, VCMD_NVM_WRITE_ENABLE, 0x0001);
-		if (write_cmd(misc_info->client,
-					ZT_SAVE_STATUS_CMD) != I2C_SUCCESS)
-			ret =  -1;
-
-		zt_delay(1000);	/* for fusing eeprom */
-		write_reg(misc_info->client, VCMD_NVM_WRITE_ENABLE, 0x0000);
-
-		misc_info->work_state = NOTHING;
-		mutex_unlock(&misc_info->work_lock);
-		return ret;
-
-		case TOUCH_IOCTL_GET_RAW_DATA:
-		if (misc_info == NULL) {
-			pr_err("%s %s misc device NULL?\n", SECLOG, __func__);
-			return -1;
-		}
-
-		if (misc_info->touch_mode == TOUCH_POINT_MODE)
-			return -1;
-
-		mutex_lock(&misc_info->raw_data_lock);
-		if (misc_info->update == 0) {
-			mutex_unlock(&misc_info->raw_data_lock);
-			return -2;
-		}
-
-		if (copy_from_user(&raw_ioctl,
-					argp, sizeof(struct raw_ioctl))) {
-			mutex_unlock(&misc_info->raw_data_lock);
-			input_info(true, &misc_info->client->dev, "%s: error : copy_from_user\n", __func__);
-			return -1;
-		}
-
-		misc_info->update = 0;
-
-		u8Data = (u8 *)&misc_info->cur_data[0];
-		if (raw_ioctl.sz > MAX_TRAW_DATA_SZ*2)
-			raw_ioctl.sz = MAX_TRAW_DATA_SZ*2;
-#ifdef CONFIG_COMPAT
-		if (copy_to_user(compat_ptr(raw_ioctl.buf), (u8 *)u8Data, raw_ioctl.sz)) {
-#else
-		if (copy_to_user((void __user *)(raw_ioctl.buf), (u8 *)u8Data, raw_ioctl.sz)) {
-#endif
-			mutex_unlock(&misc_info->raw_data_lock);
-			return -1;
-		}
-
-		mutex_unlock(&misc_info->raw_data_lock);
-		return 0;
-
-	default:
-		break;
-	}
-	return 0;
-}
-#endif
 
 #ifdef CONFIG_OF
 static int zt_pinctrl_configure(struct zt_ts_info *info, bool active)
@@ -9168,28 +3934,29 @@ static int zt_power_ctrl(void *data, bool on)
 	struct zt_ts_platform_data *pdata = info->pdata;
 	struct device *dev = &info->client->dev;
 	struct regulator *regulator_dvdd = NULL;
-	struct regulator *regulator_avdd;
+	static struct regulator *regulator_avdd;
 	int retval = 0;
-	static bool enabled;
 
-	if (enabled == on)
+	if (info->tsp_pwr_enabled == on)
 		return retval;
 
 	if (!pdata->gpio_ldo_en) {
 		regulator_dvdd = regulator_get(NULL, pdata->regulator_dvdd);
-		if (IS_ERR(regulator_dvdd)) {
+		if (IS_ERR_OR_NULL(regulator_dvdd)) {
 			input_err(true, dev, "%s: Failed to get %s regulator.\n",
 				 __func__, pdata->regulator_dvdd);
 			return PTR_ERR(regulator_dvdd);
 		}
 	}
-	regulator_avdd = regulator_get(NULL, pdata->regulator_avdd);
-	if (IS_ERR(regulator_avdd)) {
-		input_err(true, dev, "%s: Failed to get %s regulator.\n",
-			 __func__, pdata->regulator_avdd);
-		return PTR_ERR(regulator_avdd);
-	}
 
+	if (regulator_avdd == NULL) {
+		regulator_avdd = devm_regulator_get(&info->client->dev, "avdd");
+		if (IS_ERR(regulator_avdd)) {
+			input_err(true, dev, "%s: Failed to get %s regulator.\n",
+					__func__, pdata->regulator_avdd);
+			return PTR_ERR(regulator_avdd);
+		}
+	}
 	input_info(true, dev, "%s: %s\n", __func__, on ? "on" : "off");
 
 	if (on) {
@@ -9198,6 +3965,7 @@ static int zt_power_ctrl(void *data, bool on)
 			input_err(true, dev, "%s: Failed to enable avdd: %d\n", __func__, retval);
 			return retval;
 		}
+		input_info(true, dev, "%s: enable avdd: %d\n", __func__, retval);
 		if (!pdata->gpio_ldo_en) {
 			retval = regulator_enable(regulator_dvdd);
 			if (retval) {
@@ -9210,14 +3978,16 @@ static int zt_power_ctrl(void *data, bool on)
 			if (regulator_is_enabled(regulator_dvdd))
 				regulator_disable(regulator_dvdd);
 		}
-		if (regulator_is_enabled(regulator_avdd))
-			regulator_disable(regulator_avdd);
+		if (regulator_is_enabled(regulator_avdd)) {
+			retval = regulator_disable(regulator_avdd);
+			input_info(true, dev, "%s: disable avdd: %d\n", __func__, retval);
+		}
 	}
 
-	enabled = on;
+	info->tsp_pwr_enabled = on;
 	if (!pdata->gpio_ldo_en)
 		regulator_put(regulator_dvdd);
-	regulator_put(regulator_avdd);
+//	regulator_put(regulator_avdd);
 
 	return retval;
 }
@@ -9244,6 +4014,8 @@ static int zt_ts_parse_dt(struct device_node *np,
 	int ret = 0;
 	u32 temp;
 	u32 px_zone[3] = { 0 };
+	int lcdtype = 0;
+	int count = 0, i;
 
 	ret = of_property_read_u32(np, "zinitix,x_resolution", &temp);
 	if (ret) {
@@ -9272,8 +4044,16 @@ static int zt_ts_parse_dt(struct device_node *np,
 		pdata->area_edge = (u8) px_zone[2];
 	}
 
+	ret = of_property_read_u32(np, "zinitix,page_size", &temp);
+	if (ret) {
+		input_info(true, dev, "%s: Unable to read controller version\n", __func__);
+		return ret;
+	} else {
+		pdata->page_size = (u16) temp;
+	}
+
 	pdata->gpio_int = of_get_named_gpio(np, "zinitix,irq_gpio", 0);
-	if (pdata->gpio_int < 0) {
+	if (!gpio_is_valid(pdata->gpio_int)) {
 		pr_err("%s: of_get_named_gpio failed: tsp_gpio %d\n", __func__,
 				pdata->gpio_int);
 		return -EINVAL;
@@ -9283,14 +4063,14 @@ static int zt_ts_parse_dt(struct device_node *np,
 			pdata->gpio_ldo_en = true;
 	} else {
 		if (of_property_read_string(np, "zinitix,regulator_dvdd", &pdata->regulator_dvdd)) {
-			input_err(true, dev, "Failed to get regulator_dvdd name property\n");
+			input_err(true, dev, "%s: Failed to get regulator_dvdd name property\n", __func__);
 			return -EINVAL;
 		}
 	}
 
 	if (of_property_read_string(np, "zinitix,regulator_avdd", &pdata->regulator_avdd)) {
-		input_err(true, dev, "Failed to get regulator_avdd name property\n");
-		return -EINVAL;
+		input_err(true, dev, "%s: Failed to get regulator_avdd name property\n", __func__);
+//		return -EINVAL;
 	}
 
 	pdata->tsp_power = zt_power_ctrl;
@@ -9298,8 +4078,40 @@ static int zt_ts_parse_dt(struct device_node *np,
 	/* Optional parmeters(those values are not mandatory)
 	 * do not return error value even if fail to get the value
 	 */
-	of_property_read_string(np, "zinitix,firmware_name", &pdata->firmware_name);
+#if defined(CONFIG_DISPLAY_SAMSUNG) || defined(CONFIG_DISPLAY_SAMSUNG_LEGO)
+	lcdtype = get_lcd_attached("GET");
+#endif
+
+	count = of_property_count_strings(np, "zinitix,firmware_name");
+	if (count <= 0) {
+		pdata->firmware_name = NULL;
+	} else {
+		u8 lcd_id_num = of_property_count_u32_elems(np, "zinitix,select_lcdid");
+
+		if ((lcd_id_num != count) || (lcd_id_num <= 0)) {
+			of_property_read_string_index(np, "zinitix,firmware_name", 0, &pdata->firmware_name);
+		} else {
+			u32 lcd_id[lcd_id_num];
+
+			of_property_read_u32_array(np, "zinitix,select_lcdid", lcd_id, lcd_id_num);
+
+			for (i = 0; i < lcd_id_num; i++) {
+				if (lcd_id[i] == lcdtype) {
+					of_property_read_string_index(np, "zinitix,firmware_name", i, &pdata->firmware_name);
+					break;
+				}
+			}
+
+			if (pdata->firmware_name == NULL) {
+				input_info(true, dev, "%s: panel firmware_name mismatched, unload driver\n", __func__);
+				return -EINVAL;
+			}
+		}
+	}
+
 	of_property_read_string(np, "zinitix,chip_name", &pdata->chip_name);
+
+	pdata->use_sponge = of_property_read_bool(np, "zinitix,use_sponge");
 
 	pdata->support_spay = of_property_read_bool(np, "zinitix,spay");
 	pdata->support_aod = of_property_read_bool(np, "zinitix,aod");
@@ -9307,15 +4119,16 @@ static int zt_ts_parse_dt(struct device_node *np,
 	pdata->support_ear_detect = of_property_read_bool(np, "support_ear_detect_mode");
 	pdata->mis_cal_check = of_property_read_bool(np, "zinitix,mis_cal_check");
 	pdata->support_dex = of_property_read_bool(np, "support_dex_mode");
-	pdata->support_open_short_test = of_property_read_bool(np, "support_open_short_test");
 
 	of_property_read_u32(np, "zinitix,bringup", &pdata->bringup);
 
-	input_err(true, dev, "%s: x_r:%d, y_r:%d Spay:%d, AOD:%d, AOT:%d, ED:%d, Bringup:%d, MISCAL:%d, DEX:%d, OPEN/SHORT:%d"
+	input_err(true, dev, "%s: x_r:%d, y_r:%d FW:%s, CN:%s,"
+			" Spay:%d, AOD:%d, AOT:%d, ED:%d, Bringup:%d, MISCAL:%d, DEX:%d"
 			" \n",  __func__, pdata->x_resolution, pdata->y_resolution,
+			pdata->firmware_name, pdata->chip_name,
 			pdata->support_spay, pdata->support_aod, pdata->support_aot,
 			pdata->support_ear_detect, pdata->bringup, pdata->mis_cal_check,
-			pdata->support_dex, pdata->support_open_short_test);
+			pdata->support_dex);
 
 #ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
 	of_property_read_u32(np, "zinitix,ss_touch_num", &pdata->ss_touch_num);
@@ -9344,7 +4157,7 @@ static void sec_tclm_parse_dt(struct i2c_client *client, struct sec_tclm_data *t
 }
 #endif
 
-static void zt_display_rawdata(struct zt_ts_info *info, struct tsp_raw_data *raw_data, int type, int gap)
+void zt_display_rawdata(struct zt_ts_info *info, struct tsp_raw_data *raw_data, int type, int gap)
 {
 	int x_num = info->cap_info.x_node_num;
 	int y_num = info->cap_info.y_node_num;
@@ -9830,10 +4643,10 @@ static int zt_ts_probe(struct i2c_client *client,
 	}
 #endif
 
-#ifdef CONFIG_DISPLAY_SAMSUNG
+#if defined(CONFIG_DISPLAY_SAMSUNG) || defined(CONFIG_DISPLAY_SAMSUNG_LEGO)
 	lcdtype = get_lcd_attached("GET");
-	if (lcdtype == 0xFFFFFF || (((lcdtype >> 8) != 0x8000) && ((lcdtype >> 8) != 0x8040))) {
-		input_err(true, &client->dev, "%s: lcd is not attached %X\n", __func__, lcdtype);
+	if (lcdtype == 0xFFFFFF) {
+		input_err(true, &client->dev, "%s: lcd is not attached\n", __func__);
 		return -ENODEV;
 	}
 #endif
@@ -9853,11 +4666,12 @@ static int zt_ts_probe(struct i2c_client *client,
 	input_info(true, &client->dev, "%s: lcd is connected\n", __func__);
 
 	lcdtype = get_lcd_info("id");
-	if (lcdtype < 0 || (((lcdtype >> 8) != 0x8000) && ((lcdtype >> 8) != 0x8040))) {
-		input_err(true, &client->dev, "%s: Failed to get lcd info %X\n", __func__, lcdtype);
+	if (lcdtype < 0) {
+		input_err(true, &client->dev, "%s: Failed to get lcd info\n", __func__);
 		return -EINVAL;
 	}
 #endif
+	input_info(true, &client->dev, "%s: lcdtype: %X\n", __func__, lcdtype);
 
 	if (client->dev.of_node) {
 		if (!pdata) {
@@ -9902,23 +4716,6 @@ static int zt_ts_probe(struct i2c_client *client,
 	info->client = client;
 	info->pdata = pdata;
 
-	if ((lcdtype >> 8) == 0x8040/* ZT7650M*/) {
-		info->tsp_page_size = TSP_PAGE_SIZE_ZT7650M;
-		info->fuzing_udelay = FUZING_UDELAY_ZT7650M;
-		info->zt7650m_enabled = true;
-		info->pdata->firmware_name = "tsp_zinitix/zt7650m_r8.bin";
-		info->pdata->chip_name = "ZT7650M";
-		tdata->tclm_level = 2;
-		tdata->afe_base = 0x0003;
-	} else {
-		info->tsp_page_size = TSP_PAGE_SIZE;
-		info->fuzing_udelay = FUZING_UDELAY;
-		info->zt7650m_enabled = false;
-	}
-	input_info(true, &client->dev, "%s: lcdtype: %X, tsp_page_size %d, fuzing_udelay:%d, zt7650m_enabled:%d FW:%s, CN:%s, tclm_level %d, afe_base %04X \n",
-				__func__, lcdtype, info->tsp_page_size, info->fuzing_udelay,
-				info->zt7650m_enabled, pdata->firmware_name, pdata->chip_name, tdata->tclm_level, tdata->afe_base);
-
 	info->tdata = tdata;
 	if (!info->tdata)
 		goto error_null_data;
@@ -9935,16 +4732,10 @@ static int zt_ts_probe(struct i2c_client *client,
 
 	mutex_init(&info->modechange);
 	mutex_init(&info->set_reg_lock);
-	mutex_init(&info->set_lpmode_lock);
 	mutex_init(&info->work_lock);
 	mutex_init(&info->raw_data_lock);
 	mutex_init(&info->i2c_mutex);
 	mutex_init(&info->sponge_mutex);
-	mutex_init(&info->power_init);
-#if ESD_TIMER_INTERVAL
-	mutex_init(&info->lock);
-	INIT_WORK(&info->tmr_work, ts_tmr_work);
-#endif
 
 	info->input_dev = input_allocate_device();
 	if (!info->input_dev) {
@@ -9995,6 +4786,8 @@ static int zt_ts_probe(struct i2c_client *client,
 	misc_info = info;
 
 #if ESD_TIMER_INTERVAL
+	mutex_init(&info->lock);
+	INIT_WORK(&info->tmr_work, ts_tmr_work);
 	esd_tmr_workqueue =
 		create_singlethread_workqueue("esd_tmr_workqueue");
 
@@ -10090,18 +4883,9 @@ static int zt_ts_probe(struct i2c_client *client,
 			__func__, info->irq);
 #endif
 
-#ifdef CONFIG_INPUT_ENABLED
 	info->input_dev->open = zt_ts_open;
 	info->input_dev->close = zt_ts_close;
-#endif
 
-#ifdef USE_MISC_DEVICE
-	ret = misc_register(&touch_misc_device);
-	if (ret) {
-		input_err(true, &client->dev, "%s: Failed to register touch misc device\n", __func__);
-		goto err_misc_register;
-	}
-#endif
 	ret = init_sec_factory(info);
 	if (ret) {
 		input_err(true, &client->dev, "%s: Failed to init sec factory device\n", __func__);
@@ -10132,7 +4916,8 @@ static int zt_ts_probe(struct i2c_client *client,
 	else
 		secure_touch_init(info);
 #endif
-	ts_check_custom_library(info);
+	if (info->pdata->use_sponge)
+		ts_check_custom_library(info);
 
 	schedule_delayed_work(&info->work_read_info, msecs_to_jiffies(5000));
 
@@ -10151,10 +4936,7 @@ static int zt_ts_probe(struct i2c_client *client,
 err_kthread_create_failed:
 	sec_cmd_exit(&info->sec, SEC_CLASS_DEVT_TSP);
 	kfree(info->raw_data);
-#ifdef USE_MISC_DEVICE
-	misc_deregister(&touch_misc_device);
-err_misc_register:
-#endif
+	remove_sec_factory(info);
 	free_irq(info->irq, info);
 err_request_irq:
 error_gpio_irq:
@@ -10242,9 +5024,8 @@ static int zt_ts_remove(struct i2c_client *client)
 
 	if (info->irq)
 		free_irq(info->irq, info);
-#ifdef USE_MISC_DEVICE
-	misc_deregister(&touch_misc_device);
-#endif
+
+	remove_sec_factory(info);
 
 	if (gpio_is_valid(pdata->gpio_int) != 0)
 		gpio_free(pdata->gpio_int);
@@ -10407,3 +5188,4 @@ module_exit(zt_ts_exit);
 MODULE_DESCRIPTION("touch-screen device driver using i2c interface");
 MODULE_AUTHOR("<mika.kim@samsung.com>");
 MODULE_LICENSE("GPL");
+
