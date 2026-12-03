@@ -1143,6 +1143,15 @@ static bool ts_read_coord(struct zt_ts_info *info)
 
 	if (info->touch_info[0].byte00.value.eid == COORDINATE_EVENT) {
 		info->touched_finger_num = info->touch_info[0].byte07.value.left_event;
+
+		if (info->zt7650m_enabled) {
+			if (info->touched_finger_num > (info->cap_info.multi_fingers - 1)) {
+				input_err(true, &client->dev, "Invalid touched_finger_num(%d)\n",
+						info->touched_finger_num);
+				info->touched_finger_num = 0;
+			}
+		}
+
 		if (info->touched_finger_num > 0) {
 			retry_cnt = 0;
 			while(retry_cnt < 10) {
@@ -1753,6 +1762,11 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 #if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650)
 	unsigned short int erase_info[2];
 #endif
+	/* change erase/program time for ZT7650M */
+	u32 icNvmDelayRegister = 0x001E002C;
+	u32 icNvmDelayTime = 0x00004FC2;
+	u8 cData[8];
+
 	nmemsz = fw_info_size + fw_core_size + fw_cust_size + fw_regi_size;
 	if (nmemsz % nrdsectorsize > 0)
 		nmemsz = (nmemsz / nrdsectorsize) * nrdsectorsize + nrdsectorsize;
@@ -1767,6 +1781,32 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 	}
 
 	zt_delay(5);
+
+	if (info->zt7650m_enabled) {
+		/* set default OSC Freq - 44Mhz */
+		if (write_reg(client, VCMD_OSC_SEL, 128) != I2C_SUCCESS) {
+			input_err(true, &client->dev, "%s: fail to write VCMD_OSC_SEL\n", __func__);
+			return false;
+		}
+		zt_delay(5);
+
+		/* address : Talpgm - 4.5msec */
+		cData[0] = (icNvmDelayRegister) & 0xFF;
+		cData[1] = (icNvmDelayRegister >> 8) & 0xFF;
+		cData[2] = (icNvmDelayRegister >> 16) & 0xFF;
+		cData[3] = (icNvmDelayRegister >> 24) & 0xFF;
+		/* data */
+		cData[4] = (icNvmDelayTime) & 0xFF;
+		cData[5] = (icNvmDelayTime >> 8) & 0xFF;
+		cData[6] = (icNvmDelayTime >> 16) & 0xFF;
+		cData[7] = (icNvmDelayTime >> 24) & 0xFF;
+
+		if (write_data(client, VCMD_REG_WRITE, (u8 *)&cData[0], 8) < 0) {
+			input_err(true, &client->dev, "%s: fail to change erase/program time\n", __func__);
+			return false;
+		}
+		zt_delay(5);
+	}
 
 	input_info(true, &client->dev, "%s: init flash\n", __func__);
 
@@ -1824,7 +1864,7 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 	zt_delay(1);
 
 	for (flash_addr = 0; flash_addr < nmemsz; ) {
-		for (i = 0; i < TSP_PAGE_SIZE/TC_SECTOR_SZ; i++) {
+		for (i = 0; i < info->tsp_page_size/TC_SECTOR_SZ; i++) {
 			if (write_data(client,
 						VCMD_UPGRADE_WRITE_FLASH,
 						(u8 *)&firmware_data[flash_addr],TC_SECTOR_SZ) < 0) {
@@ -1835,7 +1875,7 @@ static bool upgrade_fw_full_download(struct zt_ts_info *info, const u8 *firmware
 			usleep_range(100, 100);
 		}
 
-		usleep_range(FUZING_UDELAY, FUZING_UDELAY); /*for fuzing delay*/
+		usleep_range(info->fuzing_udelay, info->fuzing_udelay); /*for fuzing delay*/
 	}
 
 	input_err(true, &client->dev, "%s: [UPGRADE] UPGRADE END. VERIFY START.\n", __func__);	//[DEBUG]
@@ -1877,7 +1917,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 	if (nmemsz % nrdsectorsize > 0)
 		nmemsz = (nmemsz / nrdsectorsize) * nrdsectorsize + nrdsectorsize;
 
-	erase_start_page_num = (fw_info_size + fw_core_size) / TSP_PAGE_SIZE;
+	erase_start_page_num = (fw_info_size + fw_core_size) / info->tsp_page_size;
 
 	if (write_reg(client, VCMD_NVM_INIT, 0x0001) != I2C_SUCCESS) {
 		input_err(true, &client->dev, "%s: power sequence error (nvm init)\n", __func__);
@@ -1910,7 +1950,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 	erase_info[1] = 0x0000;	/* Page num. */
 	write_data(client, VCMD_UPGRADE_BLOCK_ERASE , (u8 *)&erase_info[0] , 4);
 
-	for (i = erase_start_page_num; i < nmemsz/TSP_PAGE_SIZE; i++) {
+	for (i = erase_start_page_num; i < nmemsz/info->tsp_page_size; i++) {
 		zt_delay(50);
 		erase_info[0] = 0x0000;
 		erase_info[1] = i;	/* Page num.*/
@@ -1939,7 +1979,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 #endif
 
 	for (i = 0; i < fw_info_size; ) {
-		for (idx = 0; idx < TSP_PAGE_SIZE / nsectorsize; idx++) {
+		for (idx = 0; idx < info->tsp_page_size / nsectorsize; idx++) {
 			if (write_data(client, VCMD_UPGRADE_WRITE_FLASH, (char *)&firmware_data[i], nsectorsize) != 0) {
 				input_err(true, &client->dev, "%s: failed to write flash\n", __func__);
 				return false;
@@ -1948,7 +1988,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 			usleep_range(100, 100);
 		}
 
-		usleep_range(FUZING_UDELAY, FUZING_UDELAY); /*for fuzing delay*/
+		usleep_range(info->fuzing_udelay, info->fuzing_udelay); /*for fuzing delay*/
 	}
 
 #if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650)
@@ -1960,8 +2000,8 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 	zt_delay(5);
 #endif
 
-	for (i = TSP_PAGE_SIZE * erase_start_page_num; i < nmemsz; ) {
-		for (idx = 0; idx < TSP_PAGE_SIZE  / nsectorsize; idx++) {	//npagesize = 1024 // nsectorsize : 8
+	for (i = info->tsp_page_size * erase_start_page_num; i < nmemsz; ) {
+		for (idx = 0; idx < info->tsp_page_size  / nsectorsize; idx++) {	//npagesize = 1024 // nsectorsize : 8
 			if (write_data(client, VCMD_UPGRADE_WRITE_FLASH, (char *)&firmware_data[i], nsectorsize) != 0) {
 				input_err(true, &client->dev, "%s: failed to write flash\n", __func__);
 				return false;
@@ -1970,7 +2010,7 @@ static bool upgrade_fw_partial_download(struct zt_ts_info *info, const u8 *firmw
 			usleep_range(100, 100);
 		}
 
-		usleep_range(FUZING_UDELAY, FUZING_UDELAY); /*for fuzing delay*/
+		usleep_range(info->fuzing_udelay, info->fuzing_udelay); /*for fuzing delay*/
 	}
 
 	input_info(true, &client->dev, "%s: [UPGRADE] PARTIAL UPGRADE END. VERIFY START.\n", __func__);
@@ -2050,7 +2090,7 @@ retry_upgrade:
 	else
 		size = info->cap_info.ic_fw_size;
 
-	input_info(true, &client->dev, "f/w size = 0x%x Page_sz = %d\n", size, TSP_PAGE_SIZE);
+	input_info(true, &client->dev, "f/w size = 0x%x Page_sz = %d\n", size, info->tsp_page_size);
 	usleep_range(10, 10);
 
 	/////////////////////////////////////////////////////////////////////////////////////////
@@ -4715,6 +4755,25 @@ static int zt_ts_probe(struct i2c_client *client,
 	i2c_set_clientdata(client, info);
 	info->client = client;
 	info->pdata = pdata;
+
+	if ((lcdtype >> 8) == 0x8040 /* ZT7650M */) {
+		info->tsp_page_size = TSP_PAGE_SIZE_ZT7650M;
+		info->fuzing_udelay = FUZING_UDELAY_ZT7650M;
+		info->zt7650m_enabled = true;
+		info->pdata->firmware_name = "tsp_zinitix/zt7650m_r8.bin";
+		info->pdata->chip_name = "ZT7650M";
+		tdata->tclm_level = 2;
+		tdata->afe_base = 0x0003;
+	} else {
+		info->tsp_page_size = TSP_PAGE_SIZE;
+		info->fuzing_udelay = FUZING_UDELAY;
+		info->zt7650m_enabled = false;
+	}
+	input_info(true, &client->dev,
+			"%s: lcdtype: %X, tsp_page_size %d, fuzing_udelay:%d, zt7650m_enabled:%d FW:%s, CN:%s, tclm_level %d, afe_base %04X\n",
+			__func__, lcdtype, info->tsp_page_size, info->fuzing_udelay,
+			info->zt7650m_enabled, pdata->firmware_name, pdata->chip_name,
+			tdata->tclm_level, tdata->afe_base);
 
 	info->tdata = tdata;
 	if (!info->tdata)

@@ -270,6 +270,7 @@ struct reg_ioctl {
 #define ZT7532_CHIP_CODE	0xE532
 #define ZT7554_CHIP_CODE	0xE700
 #define ZT7650_CHIP_CODE	0xE650
+#define ZT7650M_CHIP_CODE	0x650E
 
 /////////////////////////////////////////////////////
 //[Judge download type]
@@ -602,6 +603,8 @@ enum zt_cover_id {
 #if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7650)
 #define TSP_PAGE_SIZE	1024
 #define FUZING_UDELAY 28000
+#define TSP_PAGE_SIZE_ZT7650M	128
+#define FUZING_UDELAY_ZT7650M	15000
 #endif
 
 #if defined(CONFIG_TOUCHSCREEN_ZINITIX_ZT7554)
@@ -1197,6 +1200,9 @@ struct zt_ts_info {
 	int flip_cover_flag;
 
 	u8 ito_test[4];
+	int tsp_page_size;
+	int fuzing_udelay;
+	bool zt7650m_enabled;
 	struct sec_tclm_data *tdata;
 };
 
