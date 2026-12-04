@@ -4190,16 +4190,17 @@ static int zt_ts_parse_dt(struct device_node *np,
 	pdata->support_ear_detect = of_property_read_bool(np, "support_ear_detect_mode");
 	pdata->mis_cal_check = of_property_read_bool(np, "zinitix,mis_cal_check");
 	pdata->support_dex = of_property_read_bool(np, "support_dex_mode");
+	pdata->support_open_short_test = of_property_read_bool(np, "support_open_short_test");
 
 	of_property_read_u32(np, "zinitix,bringup", &pdata->bringup);
 
 	input_err(true, dev, "%s: x_r:%d, y_r:%d FW:%s, CN:%s,"
-			" Spay:%d, AOD:%d, AOT:%d, ED:%d, Bringup:%d, MISCAL:%d, DEX:%d"
-			" \n",  __func__, pdata->x_resolution, pdata->y_resolution,
+			" Spay:%d, AOD:%d, AOT:%d, ED:%d, Bringup:%d, MISCAL:%d, DEX:%d, OPEN/SHORT:%d, SPONGE:%d\n",
+			__func__, pdata->x_resolution, pdata->y_resolution,
 			pdata->firmware_name, pdata->chip_name,
 			pdata->support_spay, pdata->support_aod, pdata->support_aot,
 			pdata->support_ear_detect, pdata->bringup, pdata->mis_cal_check,
-			pdata->support_dex);
+			pdata->support_dex, pdata->support_open_short_test, pdata->use_sponge);
 
 #ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
 	of_property_read_u32(np, "zinitix,ss_touch_num", &pdata->ss_touch_num);

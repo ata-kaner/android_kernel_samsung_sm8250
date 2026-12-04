@@ -3675,9 +3675,13 @@ static ssize_t read_support_feature(struct device *dev,
 
 	if (info->pdata->support_aot)
 		feature |= INPUT_FEATURE_ENABLE_SETTINGS_AOT;
+	if (info->pdata->support_open_short_test)
+		feature |= INPUT_FEATURE_SUPPORT_OPEN_SHORT_TEST;
 
 	snprintf(buff, sizeof(buff), "%d", feature);
-	input_info(true, &client->dev, "%s: %s\n", __func__, buff);
+	input_info(true, &client->dev, "%s: %s%s%s\n", __func__, buff,
+			feature & INPUT_FEATURE_ENABLE_SETTINGS_AOT ? " aot" : "",
+			feature & INPUT_FEATURE_SUPPORT_OPEN_SHORT_TEST ? " openshort" : "");
 
 	return snprintf(buf, SEC_CMD_BUF_SIZE, "%s\n", buff);
 }
