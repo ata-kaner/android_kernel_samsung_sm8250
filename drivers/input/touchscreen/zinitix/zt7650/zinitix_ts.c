@@ -4172,12 +4172,15 @@ static int zt_ts_parse_dt(struct device_node *np,
 	if (count <= 0) {
 		pdata->firmware_name = NULL;
 	} else {
-		u8 lcd_id_num = of_property_count_u32_elems(np, "zinitix,select_lcdid");
+		int lcd_id_num = of_property_count_u32_elems(np, "zinitix,select_lcdid");
 
 		if ((lcd_id_num != count) || (lcd_id_num <= 0)) {
 			of_property_read_string_index(np, "zinitix,firmware_name", 0, &pdata->firmware_name);
 		} else {
-			u32 lcd_id[lcd_id_num];
+			u32 *lcd_id = kcalloc(lcd_id_num, sizeof(*lcd_id), GFP_KERNEL);
+
+			if (!lcd_id)
+				return -ENOMEM;
 
 			of_property_read_u32_array(np, "zinitix,select_lcdid", lcd_id, lcd_id_num);
 
@@ -4187,6 +4190,7 @@ static int zt_ts_parse_dt(struct device_node *np,
 					break;
 				}
 			}
+			kfree(lcd_id);
 
 			if (pdata->firmware_name == NULL) {
 				input_info(true, dev, "%s: panel firmware_name mismatched, unload driver\n", __func__);
