@@ -103,7 +103,7 @@
 		pinctrl-0 = <&attn_irq>;
 		pinctrl-1 = <&attn_irq>;
 		zinitix,gpio_ldo_en;
-		zinitix,regulator_avdd = "tsp_ldo_en";
+		avdd-supply = <&tsp_ldo>;
 		zinitix,irq_type = <0x2008>;
 		zinitix,x_resolution = <1080>;
 		zinitix,y_resolution = <2400>;
