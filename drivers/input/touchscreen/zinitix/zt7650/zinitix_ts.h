@@ -384,6 +384,7 @@ struct reg_ioctl {
 #define ZT_GET_AOD_X_REG				0x0191
 #define ZT_GET_AOD_Y_REG				0x0192
 
+#define ZT_SET_WIRELESSCHARGER_MODE			0x0199
 #define ZT_GET_FOD_WITH_FINGER_PACKET			0x019A
 #define ZT_SET_GAME_MODE				0x019C
 #define ZT_SET_SIP_MODE					0x019D
