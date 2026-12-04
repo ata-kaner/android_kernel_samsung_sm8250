@@ -590,6 +590,17 @@ void ts_check_custom_library(struct zt_ts_info *info)
 	ret = get_fod_info(info);
 	if (ret < 0)
 		input_err(true, &info->client->dev, "%s: fail to read fod info\n", __func__);
+
+	data[0] = 0;
+	ret = read_data(info->client, ZT_GET_FOD_WITH_FINGER_PACKET, data, 1);
+	if (ret < 0) {
+		input_err(true, &info->client->dev,
+				"%s: fail to read fod_with_finger_packet, set as false\n", __func__);
+		info->fod_with_finger_packet = false;
+	} else {
+		input_info(true, &info->client->dev, "%s: fod_with_finger_packet: %d\n", __func__, data[0]);
+		info->fod_with_finger_packet = !!data[0];
+	}
 }
 
 void zt_set_lp_mode(struct zt_ts_info *info, int event, bool enable)
@@ -1103,7 +1114,7 @@ static bool ts_read_coord(struct zt_ts_info *info)
 		return false;
 
 	if (info->fod_enable) {
-		if (!info->pdata->use_sponge) {
+		if (!info->pdata->use_sponge || info->fod_with_finger_packet) {
 			memset(&info->touch_fod_info, 0x0, sizeof(struct point_info));
 			retry_cnt = 0;
 			while (retry_cnt < 10) {

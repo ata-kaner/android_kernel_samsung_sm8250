@@ -384,6 +384,7 @@ struct reg_ioctl {
 #define ZT_GET_AOD_X_REG				0x0191
 #define ZT_GET_AOD_Y_REG				0x0192
 
+#define ZT_GET_FOD_WITH_FINGER_PACKET			0x019A
 #define ZT_SET_GAME_MODE				0x019C
 #define ZT_SET_SIP_MODE					0x019D
 
@@ -1152,6 +1153,7 @@ struct zt_ts_info {
 	u8 lpm_mode;
 	zt_setting m_optional_mode;
 
+	bool fod_with_finger_packet;
 	u16 fod_mode_set;
 	u8 fod_info_vi_trx[3];
 	u16 fod_info_vi_data_len;

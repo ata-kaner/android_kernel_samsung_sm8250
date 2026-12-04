@@ -3414,7 +3414,7 @@ static ssize_t fod_pos_show(struct device *dev,
 	u8 fod_info_vi_data[SEC_CMD_STR_LEN];
 	char buff[SEC_CMD_STR_LEN] = { 0 };
 
-	if (info->pdata->use_sponge) {
+	if (info->pdata->use_sponge && !info->fod_with_finger_packet) {
 		if (!info->fod_info_vi_data_len) {
 			input_err(true, &info->client->dev, "%s: not read fod_info yet\n", __func__);
 			return snprintf(buf, SEC_CMD_BUF_SIZE, "NG");
