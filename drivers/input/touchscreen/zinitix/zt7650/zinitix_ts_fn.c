@@ -3034,7 +3034,10 @@ static void ear_detect_enable(void *device_data)
 		snprintf(buff, sizeof(buff), "%s", "NG");
 		sec->cmd_state = SEC_CMD_STATUS_FAIL;
 	} else {
-		info->ed_enable = sec->cmd_param[0];
+		if (info->lpm_mode == 1)
+			info->ed_enable = sec->cmd_param[0];
+		else
+			info->ed_enable = sec->cmd_param[0] != 0 ? 3 : 0;
 
 		if (info->ed_enable == 3) {
 			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_EAR_DETECT, true);

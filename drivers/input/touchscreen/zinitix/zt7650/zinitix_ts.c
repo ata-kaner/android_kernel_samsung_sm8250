@@ -609,10 +609,12 @@ void zt_set_lp_mode(struct zt_ts_info *info, int event, bool enable)
 
 	mutex_lock(&info->set_reg_lock);
 
-	if (enable)
+	if (enable) {
 		zinitix_bit_set(info->lpm_mode, event);
-	else
+		atomic_set(&info->fod_pressed, 0);
+	} else {
 		zinitix_bit_clr(info->lpm_mode, event);
+	}
 
 	if (info->pdata->use_sponge) {
 		ret = ts_write_to_sponge(info, ZT_SPONGE_LP_FEATURE, &info->lpm_mode, 1);
@@ -792,13 +794,23 @@ static ssize_t secure_touch_show(struct device *dev,
 	return snprintf(buf, PAGE_SIZE, "%u", val);
 }
 
+static ssize_t zt_fod_pressed_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct zt_ts_info *info = dev_get_drvdata(dev);
+
+	return snprintf(buf, PAGE_SIZE, "%d", atomic_read(&info->fod_pressed));
+}
+
 static DEVICE_ATTR(secure_touch_enable, (S_IRUGO | S_IWUSR | S_IWGRP),
 		secure_touch_enable_show, secure_touch_enable_store);
 static DEVICE_ATTR(secure_touch, S_IRUGO, secure_touch_show, NULL);
+static DEVICE_ATTR(fod_pressed, S_IRUGO, zt_fod_pressed_show, NULL);
 
 static struct attribute *secure_attr[] = {
 	&dev_attr_secure_touch_enable.attr,
 	&dev_attr_secure_touch.attr,
+	&dev_attr_fod_pressed.attr,
 	NULL,
 };
 
@@ -1006,10 +1018,7 @@ static void zt_ts_fod_event_report(struct zt_ts_info *info, struct point_info to
 		info->scrub_y = ((touch_info.byte03.value_u8bit << 4) & 0xFF0)
 			| ((touch_info.byte04.value_u8bit & 0x0F));
 
-		input_report_key(info->input_dev, KEY_BLACK_UI_GESTURE, 1);
-		input_sync(info->input_dev);
-		input_report_key(info->input_dev, KEY_BLACK_UI_GESTURE, 0);
-		input_sync(info->input_dev);
+		sysfs_notify(&info->sec.fac_dev->kobj, NULL, "scrub_pos");
 #ifdef CONFIG_SAMSUNG_PRODUCT_SHIP
 		input_info(true, &info->client->dev, "%s: FOD %s PRESS: %d\n", __func__,
 				touch_info.byte01.value_u8bit ? "NORMAL" : "LONG", info->scrub_id);
@@ -1018,6 +1027,8 @@ static void zt_ts_fod_event_report(struct zt_ts_info *info, struct point_info to
 				touch_info.byte01.value_u8bit ? "NORMAL" : "LONG",
 				info->scrub_id, info->scrub_x, info->scrub_y);
 #endif
+		atomic_set(&info->fod_pressed, 1);
+		sysfs_notify(&info->input_dev->dev.kobj, NULL, "fod_pressed");
 	} else if (touch_info.byte01.value_u8bit == 2) {
 		info->scrub_id = SPONGE_EVENT_TYPE_FOD_RELEASE;
 
@@ -1026,16 +1037,15 @@ static void zt_ts_fod_event_report(struct zt_ts_info *info, struct point_info to
 		info->scrub_y = ((touch_info.byte03.value_u8bit << 4) & 0xFF0)
 			| ((touch_info.byte04.value_u8bit & 0x0F));
 
-		input_report_key(info->input_dev, KEY_BLACK_UI_GESTURE, 1);
-		input_sync(info->input_dev);
-		input_report_key(info->input_dev, KEY_BLACK_UI_GESTURE, 0);
-		input_sync(info->input_dev);
+		sysfs_notify(&info->sec.fac_dev->kobj, NULL, "scrub_pos");
 #ifdef CONFIG_SAMSUNG_PRODUCT_SHIP
 		input_info(true, &info->client->dev, "%s: FOD RELEASE: %d\n", __func__, info->scrub_id);
 #else
 		input_info(true, &info->client->dev, "%s: FOD RELEASE: %d, %d, %d\n",
 				__func__, info->scrub_id, info->scrub_x, info->scrub_y);
 #endif
+		atomic_set(&info->fod_pressed, 0);
+		sysfs_notify(&info->input_dev->dev.kobj, NULL, "fod_pressed");
 	} else if (touch_info.byte01.value_u8bit == 3) {
 		info->scrub_id = SPONGE_EVENT_TYPE_FOD_OUT;
 
@@ -1044,16 +1054,15 @@ static void zt_ts_fod_event_report(struct zt_ts_info *info, struct point_info to
 		info->scrub_y = ((touch_info.byte03.value_u8bit << 4) & 0xFF0)
 			| ((touch_info.byte04.value_u8bit & 0x0F));
 
-		input_report_key(info->input_dev, KEY_BLACK_UI_GESTURE, 1);
-		input_sync(info->input_dev);
-		input_report_key(info->input_dev, KEY_BLACK_UI_GESTURE, 0);
-		input_sync(info->input_dev);
+		sysfs_notify(&info->sec.fac_dev->kobj, NULL, "scrub_pos");
 #ifdef CONFIG_SAMSUNG_PRODUCT_SHIP
 		input_info(true, &info->client->dev, "%s: FOD OUT: %d\n", __func__, info->scrub_id);
 #else
 		input_info(true, &info->client->dev, "%s: FOD OUT: %d, %d, %d\n",
 				__func__, info->scrub_id, info->scrub_x, info->scrub_y);
 #endif
+		atomic_set(&info->fod_pressed, 0);
+		sysfs_notify(&info->input_dev->dev.kobj, NULL, "fod_pressed");
 	}
 }
 
@@ -2766,12 +2775,18 @@ static irqreturn_t zt_touch_work(int irq, void *data)
 			if (read_data(info->client, ZT_PROXIMITY_DETECT, (u8 *)&prox_data, 2) < 0)
 				input_err(true, &client->dev, "%s: fail to read proximity detect reg\n", __func__);
 
-			info->hover_event = prox_data;
+			if (info->lpm_mode == 1 || !info->finger_cnt1) {
+				/* Report actual range when the area around the sensor is touched,
+				 * when panel is in LPM state or when the screen isn't touched
+				 */
+				prox_data = prox_data == 5 || !prox_data;
+				info->hover_event = prox_data;
 
-			input_info(true, &client->dev, "PROXIMITY DETECT. LVL = %d \n", prox_data);
-			input_report_abs(info->input_dev_proximity, ABS_MT_CUSTOM, prox_data);
-			input_sync(info->input_dev_proximity);
-			break;
+				input_info(true, &client->dev, "PROXIMITY DETECT. LVL = %d \n", prox_data);
+				input_report_abs(info->input_dev_proximity, ABS_MT_CUSTOM, prox_data);
+				input_sync(info->input_dev_proximity);
+				break;
+			}
 		}
 	}
 
