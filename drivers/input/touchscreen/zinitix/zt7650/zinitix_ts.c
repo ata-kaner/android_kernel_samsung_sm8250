@@ -1503,6 +1503,9 @@ int tsp_vbus_notification(struct notifier_block *nb,
 {
 	struct zt_ts_info *info = container_of(nb, struct zt_ts_info, vbus_nb);
 	vbus_status_t vbus_type = *(vbus_status_t *)data;
+	struct power_supply *psy_otg;
+	union power_supply_propval val;
+	int ret = 0;
 
 	input_info(true, &info->client->dev, "%s cmd=%lu, vbus_type=%d\n", __func__, cmd, vbus_type);
 
@@ -1517,6 +1520,23 @@ int tsp_vbus_notification(struct notifier_block *nb,
 		break;
 	default:
 		break;
+	}
+
+	psy_otg = power_supply_get_by_name("otg");
+	if (psy_otg) {
+		ret = psy_otg->desc->get_property(psy_otg, POWER_SUPPLY_PROP_ONLINE, &val);
+		if (ret) {
+			input_err(true, &info->client->dev, "%s: fail to get power_supply ONLINE property(%d)\n",
+					__func__, ret);
+		} else {
+			zt_set_optional_mode(info, DEF_OPTIONAL_MODE_OTG_MODE, val.intval);
+			input_info(true, &info->client->dev, "VBUS %s\n", val.intval ? "OTG" : "CHARGER");
+			if (val.intval)
+				g_ta_connected = false;
+		}
+		power_supply_put(psy_otg);
+	} else {
+		input_err(true, &info->client->dev, "%s: Fail to get psy otg\n", __func__);
 	}
 
 #ifdef CONFIG_INPUT_SEC_SECURE_TOUCH
