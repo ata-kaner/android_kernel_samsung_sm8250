@@ -45,6 +45,7 @@
 #include <linux/muic/muic_notifier.h>
 #endif /* CONFIG_USE_MUIC_LEGO */
 #include <linux/vbus_notifier.h>
+#include <linux/power_supply.h>
 #endif
 #if defined(CONFIG_INPUT_SEC_SECURE_TOUCH)
 #include <linux/completion.h>
@@ -588,6 +589,7 @@ enum zt_cover_id {
 #define DEF_OPTIONAL_MODE_EAR_DETECT		6
 #define DEF_OPTIONAL_MODE_EAR_DETECT_MUTUAL		7
 #define DEF_OPTIONAL_MODE_POCKET_MODE		8
+#define DEF_OPTIONAL_MODE_OTG_MODE		15
 
 /* end header file */
 #define REG_CHANNEL_TEST_RESULT				0x0296
