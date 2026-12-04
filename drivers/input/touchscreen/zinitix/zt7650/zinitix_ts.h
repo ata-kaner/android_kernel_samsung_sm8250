@@ -54,7 +54,7 @@
 #include <linux/clk.h>
 #endif
 
-//#define SPU_FW_SIGNED
+#define SPU_FW_SIGNED
 #ifdef SPU_FW_SIGNED
 #include <linux/spu-verify.h>
 #endif
