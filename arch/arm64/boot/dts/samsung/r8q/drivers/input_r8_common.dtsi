@@ -115,6 +115,7 @@
 		zinitix,firmware_name = "tsp_zinitix/zt7650_r8.bin";
 
 		/* feature */
+		zinitix,use_sponge;
 		zinitix,spay;
 		zinitix,aod;
 		zinitix,aot;
