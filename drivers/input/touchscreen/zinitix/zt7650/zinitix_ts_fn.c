@@ -3152,6 +3152,41 @@ NG:
 	sec_cmd_set_cmd_exit(sec);
 }
 
+static void set_note_mode(void *device_data)
+{
+	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
+	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
+	char buff[SEC_CMD_STR_LEN] = { 0 };
+
+	sec_cmd_set_default_result(sec);
+
+	if (sec->cmd_param[0] < 0 || sec->cmd_param[0] > 1) {
+		input_err(true, &info->client->dev, "%s: not support param\n", __func__);
+		goto NG;
+	}
+
+	if (write_reg(info->client, ZT_SET_NOTE_MODE, (u8)sec->cmd_param[0]) != I2C_SUCCESS) {
+		input_err(true, &info->client->dev,
+				"%s: failed to set note mode\n", __func__);
+		goto NG;
+	}
+
+	input_info(true, &info->client->dev,
+			"%s: set note mode %d\n", __func__, sec->cmd_param[0]);
+
+	snprintf(buff, sizeof(buff), "OK");
+	sec->cmd_state = SEC_CMD_STATUS_OK;
+	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
+	sec_cmd_set_cmd_exit(sec);
+	return;
+
+NG:
+	snprintf(buff, sizeof(buff), "NG");
+	sec->cmd_state = SEC_CMD_STATUS_FAIL;
+	sec_cmd_set_cmd_result(sec, buff, strnlen(buff, sizeof(buff)));
+	sec_cmd_set_cmd_exit(sec);
+}
+
 static void set_game_mode(void *device_data)
 {
 	struct sec_cmd_data *sec = (struct sec_cmd_data *)device_data;
@@ -3310,6 +3345,7 @@ static struct sec_cmd sec_cmds[] = {
 	{SEC_CMD_H("set_game_mode", set_game_mode),},
 	{SEC_CMD_H("set_sip_mode", set_sip_mode),},
 	{SEC_CMD_H("set_wirelesscharger_mode", set_wirelesscharger_mode),},
+	{SEC_CMD_H("set_note_mode", set_note_mode),},
 	{SEC_CMD("not_support_cmd", not_support_cmd),},
 };
 
