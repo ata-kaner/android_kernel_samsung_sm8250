@@ -2388,16 +2388,18 @@ static bool init_touch(struct zt_ts_info *info)
 			info->cap_info.x_node_num, info->cap_info.y_node_num, info->cap_info.MaxX, info->cap_info.MaxY	);
 
 	/* get fod information */
-	ret = read_data(info->client, REG_FOD_MODE_VI_DATA_CH, info->fod_info_vi_trx, 2);
-	if (ret < 0)
-		input_err(true, &info->client->dev, "%s: fail fod channel info.\n", __func__);
+	if (!pdata->use_sponge) {
+		ret = read_data(info->client, REG_FOD_MODE_VI_DATA_CH, info->fod_info_vi_trx, 2);
+		if (ret < 0)
+			input_err(true, &info->client->dev, "%s: fail fod channel info.\n", __func__);
 
-	ret = read_data(info->client, REG_FOD_MODE_VI_DATA_LEN, (u8 *)&info->fod_info_vi_data_len, 2);
-	if (ret < 0)
-		input_err(true, &info->client->dev, "%s: fail fod data len.\n", __func__);
+		ret = read_data(info->client, REG_FOD_MODE_VI_DATA_LEN, (u8 *)&info->fod_info_vi_data_len, 2);
+		if (ret < 0)
+			input_err(true, &info->client->dev, "%s: fail fod data len.\n", __func__);
 
-	input_info(true, &info->client->dev, "%s: fod info %d,%d,%d\n", __func__,
-			info->fod_info_vi_trx[1], info->fod_info_vi_trx[0], info->fod_info_vi_data_len);
+		input_info(true, &info->client->dev, "%s: fod info %d,%d,%d\n", __func__,
+				info->fod_info_vi_trx[1], info->fod_info_vi_trx[0], info->fod_info_vi_data_len);
+	}
 
 #if ESD_TIMER_INTERVAL
 	if (write_reg(info->client, ZT_PERIODICAL_INTERRUPT_INTERVAL,
