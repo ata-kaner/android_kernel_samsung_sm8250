@@ -2525,6 +2525,8 @@ bool mini_init_touch(struct zt_ts_info *info)
 #endif
 		write_cmd(info->client, ZT_SLEEP_CMD);
 		input_info(true, &info->client->dev, "%s, sleep mode\n", __func__);
+		if (info->pdata->use_sponge)
+			zt_set_aod_rect(info);
 	} else {
 		zt_set_grip_type(info, ONLY_EDGE_HANDLER);
 	}
