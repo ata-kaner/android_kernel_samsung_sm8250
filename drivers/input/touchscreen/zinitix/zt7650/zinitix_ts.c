@@ -1404,13 +1404,6 @@ static bool zt_power_sequence(struct zt_ts_info *info)
 	int retry = 0;
 	u16 chip_code;
 	u16 checksum;
-	int ret;
-	
-	input_err(true, &info->client->dev, "%s", __func__);
-
-	ret = write_cmd(client, 0x0000);
-	input_info(true, &client->dev, "%s: reset comamnd: %d\n", __func__, ret);
-	zt_delay(300);
 
 	if (read_data(client, ZT_CHECKSUM_RESULT, (u8 *)&checksum, 2) < 0) {
 		input_err(true, &client->dev, "%s: Failed to read checksum\n", __func__);
