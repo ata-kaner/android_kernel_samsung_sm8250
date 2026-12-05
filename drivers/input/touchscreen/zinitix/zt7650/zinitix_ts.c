@@ -164,14 +164,17 @@ int write_data(struct i2c_client *client,
 	}
 #endif
 
-	mutex_lock(&info->i2c_mutex);
-
-	pkt = kzalloc(66, GFP_KERNEL);
+	pkt = kzalloc(length + 2, GFP_KERNEL);
+	if (!pkt) {
+		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
+		return -ENOMEM;
+	}
 	pkt[0] = (u8)(reg & 0xFF);
 	pkt[1] = (u8)((reg >> 8) & 0xFF);
 
 	memcpy(&pkt[2], values, length);
-//	input_err(true, &info->client->dev, "%s: reg:%X len:%d\n", __func__, reg, length);
+
+	mutex_lock(&info->i2c_mutex);
 
 retry:
 	ret = i2c_master_send(client , pkt , length + 2);
