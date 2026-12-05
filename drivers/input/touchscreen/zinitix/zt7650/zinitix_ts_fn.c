@@ -3482,26 +3482,28 @@ static ssize_t fod_pos_show(struct device *dev,
 {
 	struct sec_cmd_data *sec = dev_get_drvdata(dev);
 	struct zt_ts_info *info = container_of(sec, struct zt_ts_info, sec);
-	int i, ret = -1;
-	u8 fod_info_vi_data[SEC_CMD_STR_LEN];
+	int i, ret;
 	char buff[SEC_CMD_STR_LEN] = { 0 };
 
-	if (info->pdata->use_sponge && !info->fod_with_finger_packet) {
-		if (!info->fod_info_vi_data_len) {
-			input_err(true, &info->client->dev, "%s: not read fod_info yet\n", __func__);
-			return snprintf(buf, SEC_CMD_BUF_SIZE, "NG");
-		}
+	if (!info->fod_info_vi_data_len) {
+		input_err(true, &info->client->dev, "%s: not read fod_info yet\n", __func__);
+		return snprintf(buf, SEC_CMD_BUF_SIZE, "NG");
+	}
 
-		ret = ts_read_from_sponge(info, ZT_SPONGE_FOD_POSITION, fod_info_vi_data, info->fod_info_vi_data_len);
+	if (info->pdata->use_sponge && !info->fod_with_finger_packet) {
+		memset(info->fod_touch_vi_data, 0x00, info->fod_info_vi_data_len);
+		ret = ts_read_from_sponge(info, ZT_SPONGE_FOD_POSITION,
+				info->fod_touch_vi_data, info->fod_info_vi_data_len);
 		if (ret < 0) {
 			input_err(true, &info->client->dev, "%s: fail fod data read error.\n", __func__);
 			return snprintf(buf, SEC_CMD_BUF_SIZE, "NG");
 		}
-	} else {
-		for (i = 0; i < info->fod_info_vi_data_len; i++) {
-			snprintf(buff, 3, "%02X", info->fod_touch_vi_data[i]);
-			strlcat(buf, buff, SEC_CMD_BUF_SIZE);
-		}
+	}
+
+	buf[0] = '\0';
+	for (i = 0; i < info->fod_info_vi_data_len; i++) {
+		snprintf(buff, 3, "%02X", info->fod_touch_vi_data[i]);
+		strlcat(buf, buff, SEC_CMD_BUF_SIZE);
 	}
 	return strlen(buf);
 }
