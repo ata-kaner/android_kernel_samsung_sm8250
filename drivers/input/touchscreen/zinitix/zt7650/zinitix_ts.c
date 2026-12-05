@@ -1103,7 +1103,7 @@ static bool ts_read_coord(struct zt_ts_info *info)
 	memset(info->touch_info, 0x0, sizeof(struct point_info) * MAX_SUPPORTED_FINGER_NUM);
 
 	retry_cnt = 0;
-	while (retry_cnt < 10) {
+	while (retry_cnt < 3) {
 		if (read_data(info->client, ZT_POINT_STATUS_REG,
 					(u8 *)(&info->touch_info[0]), sizeof(struct point_info)) < 0) {
 			input_err(true, &client->dev, "Failed to read point info, retry_cnt = %d\n", ++retry_cnt);
@@ -1113,40 +1113,40 @@ static bool ts_read_coord(struct zt_ts_info *info)
 		}
 	}
 
-	if (retry_cnt >= 10)
+	if (retry_cnt >= 3)
 		return false;
 
 	if (info->fod_enable) {
 		if (!info->pdata->use_sponge || info->fod_with_finger_packet) {
 			memset(&info->touch_fod_info, 0x0, sizeof(struct point_info));
 			retry_cnt = 0;
-			while (retry_cnt < 10) {
+			while (retry_cnt < 3) {
 				if (read_data(info->client, ZT_FOD_STATUS_REG,
 							(u8 *)(&info->touch_fod_info), sizeof(struct point_info)) < 0) {
 					input_err(true, &client->dev, "Failed to read Touch FOD info, retry_cnt = %d\n",
-							retry_cnt++);
+							++retry_cnt);
 					continue;
 				} else {
 					break;
 				}
 			}
-			if (retry_cnt >= 10)
+			if (retry_cnt >= 3)
 				return false;
 
 			memset(info->fod_touch_vi_data, 0x0, info->fod_info_vi_data_len);
 			retry_cnt = 0;
 			if (info->fod_info_vi_data_len > 0) {
-				while (retry_cnt < 10) {
+				while (retry_cnt < 3) {
 					if (read_data(info->client, ZT_VI_STATUS_REG,
 								info->fod_touch_vi_data, info->fod_info_vi_data_len) < 0) {
 						input_err(true, &client->dev, "Failed to read FOD VI Data, retry_cnt = %d\n",
-								retry_cnt++);
+								++retry_cnt);
 						continue;
 					} else {
 						break;
 					}
 				}
-				if (retry_cnt >= 10)
+				if (retry_cnt >= 3)
 					return false;
 			}
 		}
@@ -1168,7 +1168,7 @@ static bool ts_read_coord(struct zt_ts_info *info)
 
 		if (info->touched_finger_num > 0) {
 			retry_cnt = 0;
-			while(retry_cnt < 10) {
+			while (retry_cnt < 3) {
 				if (read_data(info->client, ZT_POINT_STATUS_REG1, (u8 *)(&info->touch_info[1]),
 							(info->touched_finger_num)*sizeof(struct point_info)) < 0) {
 					input_err(true, &client->dev, "Failed to read touched point info, retry_cnt = %d\n", ++retry_cnt);
@@ -1177,7 +1177,7 @@ static bool ts_read_coord(struct zt_ts_info *info)
 					break;
 				}
 			}
-			if (retry_cnt >= 10)
+			if (retry_cnt >= 3)
 				return false;
 		}
 	} else if (info->touch_info[0].byte00.value.eid == GESTURE_EVENT) {
