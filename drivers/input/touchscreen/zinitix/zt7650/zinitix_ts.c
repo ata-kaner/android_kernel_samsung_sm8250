@@ -4032,6 +4032,8 @@ static int zt_power_ctrl(void *data, bool on)
 			info->regulator_avdd = NULL;
 			input_err(true, dev, "%s: Failed to get avdd regulator (%d).\n",
 					__func__, retval);
+			if (!pdata->gpio_ldo_en)
+				regulator_put(regulator_dvdd);
 			return retval;
 		}
 	}
@@ -4041,6 +4043,8 @@ static int zt_power_ctrl(void *data, bool on)
 		retval = regulator_enable(info->regulator_avdd);
 		if (retval) {
 			input_err(true, dev, "%s: Failed to enable avdd: %d\n", __func__, retval);
+			if (!pdata->gpio_ldo_en)
+				regulator_put(regulator_dvdd);
 			return retval;
 		}
 		input_info(true, dev, "%s: enable avdd: %d\n", __func__, retval);
@@ -4048,6 +4052,7 @@ static int zt_power_ctrl(void *data, bool on)
 			retval = regulator_enable(regulator_dvdd);
 			if (retval) {
 				input_err(true, dev, "%s: Failed to enable vdd: %d\n", __func__, retval);
+				regulator_put(regulator_dvdd);
 				return retval;
 			}
 		}
