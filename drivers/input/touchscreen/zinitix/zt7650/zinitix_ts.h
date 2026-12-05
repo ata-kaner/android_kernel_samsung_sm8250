@@ -1164,6 +1164,7 @@ struct zt_ts_info {
 	u8 fod_info_vi_trx[3];
 	u16 fod_info_vi_data_len;
 	u16 fod_rect[4];
+	atomic_t fod_pressed;
 
 	u16 aod_rect[4];
 	u16 aod_active_area[3];
