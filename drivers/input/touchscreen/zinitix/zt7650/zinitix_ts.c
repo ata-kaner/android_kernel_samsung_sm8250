@@ -84,11 +84,10 @@ int read_data(struct i2c_client *client,
 	}
 #endif
 
-//	input_err(true, &info->client->dev, "%s: reg:%04X len:%d\n", __func__, reg, length);
-	data = kzalloc(len, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	data = kzalloc(len, GFP_KERNEL);
 	if (!data) {
 		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		return -1;
+		return -ENOMEM;
 	}
 
 	data[0] = (u8)(reg & 0xFF);
@@ -167,7 +166,7 @@ int write_data(struct i2c_client *client,
 
 	mutex_lock(&info->i2c_mutex);
 
-	pkt = kzalloc(66, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	pkt = kzalloc(66, GFP_KERNEL);
 	pkt[0] = (u8)(reg & 0xFF);
 	pkt[1] = (u8)((reg >> 8) & 0xFF);
 
@@ -235,10 +234,10 @@ int write_cmd(struct i2c_client *client, u16 reg)
 	}
 #endif
 
-	data = kzalloc(2, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	data = kzalloc(2, GFP_KERNEL);
 	if (!data) {
 		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		return -1;
+		return -ENOMEM;
 	}
 	data[0] = (u8)(reg & 0xFF);
 	data[1] = (u8)((reg >> 8) & 0xFF);
@@ -306,10 +305,10 @@ int read_raw_data(struct i2c_client *client,
 	}
 #endif
 
-	data = kzalloc(len, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	data = kzalloc(len, GFP_KERNEL);
 	if (!data) {
 		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		return -1;
+		return -ENOMEM;
 	}
 	data[0] = (u8)(reg & 0xFF);
 	data[1] = (u8)((reg >> 8) & 0xFF);
@@ -390,10 +389,10 @@ int read_firmware_data(struct i2c_client *client,
 	}
 #endif
 
-	data = kzalloc(len, GFP_DMA | GFP_KERNEL | GFP_ATOMIC);
+	data = kzalloc(len, GFP_KERNEL);
 	if (!data) {
 		input_err(true, &info->client->dev, "%s: alloc failed\n", __func__);
-		return -1;
+		return -ENOMEM;
 	}
 	data[0] = (u8)(addr & 0xFF);
 	data[1] = (u8)((addr >> 8) & 0xFF);
