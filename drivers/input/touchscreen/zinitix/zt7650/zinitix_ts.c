@@ -346,7 +346,7 @@ retry:
 		kfree(data);
 		return ret;
 	}
-	memcpy(values, data, len);
+	memcpy(values, data, length);
 
 	kfree(data);
 	usleep_range(DELAY_FOR_POST_TRANSCATION, DELAY_FOR_POST_TRANSCATION);
