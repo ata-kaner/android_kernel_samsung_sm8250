@@ -4150,10 +4150,7 @@ static int zt_ts_parse_dt(struct device_node *np,
 		}
 	}
 
-	if (of_property_read_string(np, "zinitix,regulator_avdd", &pdata->regulator_avdd)) {
-		input_err(true, dev, "%s: Failed to get regulator_avdd name property\n", __func__);
-//		return -EINVAL;
-	}
+	of_property_read_string(np, "zinitix,regulator_avdd", &pdata->regulator_avdd);
 
 	pdata->tsp_power = zt_power_ctrl;
 
