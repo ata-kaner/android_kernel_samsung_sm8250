@@ -4011,7 +4011,6 @@ static int zt_power_ctrl(void *data, bool on)
 	struct zt_ts_platform_data *pdata = info->pdata;
 	struct device *dev = &info->client->dev;
 	struct regulator *regulator_dvdd = NULL;
-	static struct regulator *regulator_avdd;
 	int retval = 0;
 
 	if (info->tsp_pwr_enabled == on)
@@ -4026,18 +4025,20 @@ static int zt_power_ctrl(void *data, bool on)
 		}
 	}
 
-	if (regulator_avdd == NULL) {
-		regulator_avdd = devm_regulator_get(&info->client->dev, "avdd");
-		if (IS_ERR(regulator_avdd)) {
-			input_err(true, dev, "%s: Failed to get %s regulator.\n",
-					__func__, pdata->regulator_avdd);
-			return PTR_ERR(regulator_avdd);
+	if (!info->regulator_avdd) {
+		info->regulator_avdd = devm_regulator_get(&info->client->dev, "avdd");
+		if (IS_ERR(info->regulator_avdd)) {
+			retval = PTR_ERR(info->regulator_avdd);
+			info->regulator_avdd = NULL;
+			input_err(true, dev, "%s: Failed to get avdd regulator (%d).\n",
+					__func__, retval);
+			return retval;
 		}
 	}
 	input_info(true, dev, "%s: %s\n", __func__, on ? "on" : "off");
 
 	if (on) {
-		retval = regulator_enable(regulator_avdd);
+		retval = regulator_enable(info->regulator_avdd);
 		if (retval) {
 			input_err(true, dev, "%s: Failed to enable avdd: %d\n", __func__, retval);
 			return retval;
@@ -4055,8 +4056,8 @@ static int zt_power_ctrl(void *data, bool on)
 			if (regulator_is_enabled(regulator_dvdd))
 				regulator_disable(regulator_dvdd);
 		}
-		if (regulator_is_enabled(regulator_avdd)) {
-			retval = regulator_disable(regulator_avdd);
+		if (regulator_is_enabled(info->regulator_avdd)) {
+			retval = regulator_disable(info->regulator_avdd);
 			input_info(true, dev, "%s: disable avdd: %d\n", __func__, retval);
 		}
 	}
@@ -4064,7 +4065,6 @@ static int zt_power_ctrl(void *data, bool on)
 	info->tsp_pwr_enabled = on;
 	if (!pdata->gpio_ldo_en)
 		regulator_put(regulator_dvdd);
-//	regulator_put(regulator_avdd);
 
 	return retval;
 }

@@ -1141,6 +1141,7 @@ struct zt_ts_info {
 	s16 Gap_node_num;
 
 	struct pinctrl *pinctrl;
+	struct regulator *regulator_avdd;
 	bool tsp_pwr_enabled;
 #ifdef CONFIG_VBUS_NOTIFIER
 	struct notifier_block vbus_nb;
