@@ -3003,7 +3003,10 @@ static int zt_ts_open(struct input_dev *dev)
 			return 0;
 		}
 
-		zt_power_control(info, POWER_ON_SEQUENCE);
+		if (!zt_power_control(info, POWER_ON_SEQUENCE)) {
+			zt_power_control(info, POWER_OFF);
+			zt_power_control(info, POWER_ON_SEQUENCE);
+		}
 
 		crc_check(info);
 
