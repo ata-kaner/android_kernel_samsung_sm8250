@@ -2727,7 +2727,8 @@ static irqreturn_t zt_touch_work(int irq, void *data)
 		goto out;
 	}
 
-	if (info->touch_info[0].byte00.value.eid == CUSTOM_EVENT)
+	if (info->touch_info[0].byte00.value.eid == CUSTOM_EVENT ||
+			info->touch_info[0].byte00.value.eid == GESTURE_EVENT)
 		goto out;
 
 	reported = false;
