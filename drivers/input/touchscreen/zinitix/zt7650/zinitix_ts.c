@@ -407,6 +407,7 @@ int read_firmware_data(struct i2c_client *client,
 		input_err(true, &info->client->dev, "%s: send failed %d\n", __func__, ret);
 		info->comm_err_count++;
 		mutex_unlock(&info->i2c_mutex);
+		kfree(data);
 		return ret;
 	}
 
