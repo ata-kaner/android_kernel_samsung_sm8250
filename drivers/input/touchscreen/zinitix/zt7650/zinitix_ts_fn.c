@@ -3443,6 +3443,7 @@ static ssize_t fod_info_show(struct device *dev,
 				return ret;
 			}
 		}
+		info->fod_info_vi_data_len = info->fod_info_vi_trx[2];
 		input_info(true, &info->client->dev, "%s: %d,%d,%d\n", __func__,
 				info->fod_info_vi_trx[0], info->fod_info_vi_trx[1], info->fod_info_vi_data_len);
 
@@ -3464,7 +3465,6 @@ static ssize_t fod_info_show(struct device *dev,
 			}
 		}
 
-		info->fod_info_vi_data_len = info->fod_info_vi_trx[2];
 		input_info(true, &info->client->dev, "%s: %d,%d,%d\n", __func__,
 				info->fod_info_vi_trx[1], info->fod_info_vi_trx[0], info->fod_info_vi_data_len);
 
